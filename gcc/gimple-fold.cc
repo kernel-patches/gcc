@@ -1036,7 +1036,7 @@ gimple_fold_builtin_memory_op (gimple_stmt_iterator *gsi,
 		    srcmem = NULL_TREE;
 		  if (srcmem)
 		    {
-		      gimple *new_stmt;
+		      gassign *new_stmt;
 		      if (is_gimple_reg_type (TREE_TYPE (srcmem)))
 			{
 			  new_stmt = gimple_build_assign (NULL_TREE, srcmem);
@@ -1301,7 +1301,7 @@ gimple_fold_builtin_memory_op (gimple_stmt_iterator *gsi,
 	if (warning != OPT_Wrestrict)
 	  return false;
 
-      gimple *new_stmt;
+      gassign *new_stmt;
       if (is_gimple_reg_type (TREE_TYPE (srcvar)))
 	{
 	  tree tem = fold_const_aggregate_ref (srcvar);
@@ -5926,8 +5926,8 @@ fold_builtin_atomic_compare_exchange (gimple_stmt_iterator *gsi)
   tree expected = TREE_OPERAND (gimple_call_arg (stmt, 1), 0);
   bool throws = false;
   edge e = NULL;
-  gimple *g = gimple_build_assign (make_ssa_name (TREE_TYPE (expected)),
-				   expected);
+  gassign *g = gimple_build_assign (make_ssa_name (TREE_TYPE (expected)),
+				    expected);
   gsi_insert_before (gsi, g, GSI_SAME_STMT);
   gimple_stmt_iterator gsiret = gsi_for_stmt (g);
   if (!useless_type_conversion_p (itype, TREE_TYPE (expected)))
@@ -5939,26 +5939,27 @@ fold_builtin_atomic_compare_exchange (gimple_stmt_iterator *gsi)
     }
   int flag = (integer_onep (gimple_call_arg (stmt, 3)) ? 256 : 0)
 	     + int_size_in_bytes (itype);
-  g = gimple_build_call_internal (IFN_ATOMIC_COMPARE_EXCHANGE, 6,
-				  gimple_call_arg (stmt, 0),
-				  gimple_assign_lhs (g),
-				  gimple_call_arg (stmt, 2),
-				  build_int_cst (integer_type_node, flag),
-				  gimple_call_arg (stmt, 4),
-				  gimple_call_arg (stmt, 5));
+  gcall *c = gimple_build_call_internal (IFN_ATOMIC_COMPARE_EXCHANGE, 6,
+					 gimple_call_arg (stmt, 0),
+					 gimple_assign_lhs (g),
+					 gimple_call_arg (stmt, 2),
+					 build_int_cst (integer_type_node,
+							flag),
+					 gimple_call_arg (stmt, 4),
+					 gimple_call_arg (stmt, 5));
   tree lhs = make_ssa_name (ctype);
-  gimple_call_set_lhs (g, lhs);
-  gimple_move_vops (g, stmt);
+  gimple_call_set_lhs (c, lhs);
+  gimple_move_vops (c, stmt);
   tree oldlhs = gimple_call_lhs (stmt);
   if (stmt_can_throw_internal (cfun, stmt))
     {
       throws = true;
       e = find_fallthru_edge (gsi_bb (*gsi)->succs);
     }
-  gimple_call_set_nothrow (as_a <gcall *> (g),
+  gimple_call_set_nothrow (c,
 			   gimple_call_nothrow_p (as_a <gcall *> (stmt)));
   gimple_call_set_lhs (stmt, NULL_TREE);
-  gsi_replace (gsi, g, true);
+  gsi_replace (gsi, c, true);
   if (oldlhs)
     {
       g = gimple_build_assign (make_ssa_name (itype), IMAGPART_EXPR,
@@ -7352,7 +7353,6 @@ static bool
 same_bool_comparison_p (const_tree expr, enum tree_code code,
 			const_tree op1, const_tree op2)
 {
-  gimple *s;
 
   /* The obvious case.  */
   if (TREE_CODE (expr) == code
@@ -7368,8 +7368,8 @@ same_bool_comparison_p (const_tree expr, enum tree_code code,
       if (operand_equal_p (expr, op1, 0))
 	return ((code == NE_EXPR && integer_zerop (op2))
 		|| (code == EQ_EXPR && integer_nonzerop (op2)));
-      s = SSA_NAME_DEF_STMT (expr);
-      if (is_gimple_assign (s)
+      auto s = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (expr));
+      if (s
 	  && gimple_assign_rhs_code (s) == code
 	  && operand_equal_p (gimple_assign_rhs1 (s), op1, 0)
 	  && operand_equal_p (gimple_assign_rhs2 (s), op2, 0))
@@ -7381,8 +7381,8 @@ same_bool_comparison_p (const_tree expr, enum tree_code code,
   if (TREE_CODE (op1) == SSA_NAME
       && TREE_CODE (TREE_TYPE (op1)) == BOOLEAN_TYPE)
     {
-      s = SSA_NAME_DEF_STMT (op1);
-      if (is_gimple_assign (s)
+      auto s = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (op1));
+      if (s
 	  && TREE_CODE_CLASS (gimple_assign_rhs_code (s)) == tcc_comparison)
 	{
 	  enum tree_code c = gimple_assign_rhs_code (s);
@@ -7441,7 +7441,7 @@ and_var_with_comparison (tree type, enum tree_code code, tree var,
 			 bool invert, enum tree_code code2, tree op2a,
 			 tree op2b, basic_block);
 static tree
-and_var_with_comparison_1 (tree type, enum tree_code code, gimple *stmt,
+and_var_with_comparison_1 (tree type, enum tree_code code, gassign *stmt,
 			   enum tree_code code2, tree op2a, tree op2b,
 			   basic_block);
 static tree
@@ -7454,7 +7454,7 @@ or_var_with_comparison (tree, enum tree_code code, tree var,
 			bool invert, enum tree_code code2, tree op2a,
 			tree op2b, basic_block);
 static tree
-or_var_with_comparison_1 (tree, enum tree_code code, gimple *stmt,
+or_var_with_comparison_1 (tree, enum tree_code code, gassign *stmt,
 			  enum tree_code code2, tree op2a, tree op2b,
 			  basic_block);
 
@@ -7485,10 +7485,10 @@ and_var_with_comparison (tree type, enum tree_code code, tree var,
 			 tree op2b, basic_block outer_cond_bb)
 {
   tree t;
-  gimple *stmt = SSA_NAME_DEF_STMT (var);
+  gassign *stmt = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (var));
 
   /* We can only deal with variables whose definitions are assignments.  */
-  if (!is_gimple_assign (stmt))
+  if (!stmt)
     return NULL_TREE;
 
   /* If we have an inverted comparison, apply DeMorgan's law and rewrite
@@ -7513,7 +7513,7 @@ and_var_with_comparison (tree type, enum tree_code code, tree var,
    Return NULL_EXPR if we can't simplify this to a single expression.  */
 
 static tree
-and_var_with_comparison_1 (tree type, enum tree_code code, gimple *stmt,
+and_var_with_comparison_1 (tree type, enum tree_code code, gassign *stmt,
 			   enum tree_code code2, tree op2a, tree op2b,
 			   basic_block outer_cond_bb)
 {
@@ -7562,7 +7562,6 @@ and_var_with_comparison_1 (tree type, enum tree_code code, gimple *stmt,
     {
       tree inner1 = gimple_assign_rhs1 (stmt);
       tree inner2 = gimple_assign_rhs2 (stmt);
-      gimple *s;
       tree t;
       tree partial = NULL_TREE;
       bool is_and = (innercode == BIT_AND_EXPR);
@@ -7591,8 +7590,9 @@ and_var_with_comparison_1 (tree type, enum tree_code code, gimple *stmt,
 
       /* Next, redistribute/reassociate the AND across the inner tests.
 	 Compute the first partial result, (inner1 AND (op2a code op2b))  */
+      gassign *s;
       if (TREE_CODE (inner1) == SSA_NAME
-	  && is_gimple_assign (s = SSA_NAME_DEF_STMT (inner1))
+	  && (s = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (inner1)))
 	  && TREE_CODE_CLASS (gimple_assign_rhs_code (s)) == tcc_comparison
 	  && (t = maybe_fold_and_comparisons (type, code,
 					      gimple_assign_rhs_code (s),
@@ -7626,7 +7626,7 @@ and_var_with_comparison_1 (tree type, enum tree_code code, gimple *stmt,
 
       /* Compute the second partial result, (inner2 AND (op2a code op2b)) */
       if (TREE_CODE (inner2) == SSA_NAME
-	  && is_gimple_assign (s = SSA_NAME_DEF_STMT (inner2))
+	  && (s = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (inner2)))
 	  && TREE_CODE_CLASS (gimple_assign_rhs_code (s)) == tcc_comparison
 	  && (t = maybe_fold_and_comparisons (type, code,
 					      gimple_assign_rhs_code (s),
@@ -9490,10 +9490,10 @@ or_var_with_comparison (tree type, enum tree_code code, tree var,
 			tree op2b, basic_block outer_cond_bb)
 {
   tree t;
-  gimple *stmt = SSA_NAME_DEF_STMT (var);
+  gassign *stmt = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (var));
 
   /* We can only deal with variables whose definitions are assignments.  */
-  if (!is_gimple_assign (stmt))
+  if (!stmt)
     return NULL_TREE;
 
   /* If we have an inverted comparison, apply DeMorgan's law and rewrite
@@ -9518,7 +9518,7 @@ or_var_with_comparison (tree type, enum tree_code code, tree var,
    Return NULL_EXPR if we can't simplify this to a single expression.  */
 
 static tree
-or_var_with_comparison_1 (tree type, enum tree_code code, gimple *stmt,
+or_var_with_comparison_1 (tree type, enum tree_code code, gassign *stmt,
 			  enum tree_code code2, tree op2a, tree op2b,
 			  basic_block outer_cond_bb)
 {
@@ -9565,7 +9565,6 @@ or_var_with_comparison_1 (tree type, enum tree_code code, gimple *stmt,
     {
       tree inner1 = gimple_assign_rhs1 (stmt);
       tree inner2 = gimple_assign_rhs2 (stmt);
-      gimple *s;
       tree t;
       tree partial = NULL_TREE;
       bool is_or = (innercode == BIT_IOR_EXPR);
@@ -9594,8 +9593,9 @@ or_var_with_comparison_1 (tree type, enum tree_code code, gimple *stmt,
 
       /* Next, redistribute/reassociate the OR across the inner tests.
 	 Compute the first partial result, (inner1 OR (op2a code op2b))  */
+      gassign *s;
       if (TREE_CODE (inner1) == SSA_NAME
-	  && is_gimple_assign (s = SSA_NAME_DEF_STMT (inner1))
+	  && (s = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (inner1)))
 	  && TREE_CODE_CLASS (gimple_assign_rhs_code (s)) == tcc_comparison
 	  && (t = maybe_fold_or_comparisons (type, code,
 					     gimple_assign_rhs_code (s),
@@ -9629,7 +9629,7 @@ or_var_with_comparison_1 (tree type, enum tree_code code, gimple *stmt,
 
       /* Compute the second partial result, (inner2 OR (op2a code op2b)) */
       if (TREE_CODE (inner2) == SSA_NAME
-	  && is_gimple_assign (s = SSA_NAME_DEF_STMT (inner2))
+	  && (s = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (inner2)))
 	  && TREE_CODE_CLASS (gimple_assign_rhs_code (s)) == tcc_comparison
 	  && (t = maybe_fold_or_comparisons (type, code,
 					     gimple_assign_rhs_code (s),
@@ -11147,19 +11147,20 @@ gimple_needing_rewrite_undefined (gimple *stmt, bool shift_count)
       default:
 	return false;
       }
-  if (!is_gimple_assign (stmt))
+  gassign *as = dyn_cast<gassign *> (stmt);
+  if (!as)
     return false;
-  tree lhs = gimple_assign_lhs (stmt);
+  tree lhs = gimple_assign_lhs (as);
   if (!lhs)
     return false;
   tree lhs_type = TREE_TYPE (lhs);
   if (!INTEGRAL_TYPE_P (lhs_type)
       && !POINTER_TYPE_P (lhs_type))
     return false;
-  tree rhs = gimple_assign_rhs1 (stmt);
+  tree rhs = gimple_assign_rhs1 (as);
   /* Boolean loads need special handling as they are treated as a full MODE load
      and don't mask off the bits for the precision.  */
-  if (gimple_assign_load_p (stmt)
+  if (gimple_assign_load_p (as)
       /* Booleans are the integral type which has this non-masking issue. */
       && TREE_CODE (lhs_type) == BOOLEAN_TYPE
       /* Only non mode precision booleans are need the masking.  */
@@ -11174,7 +11175,7 @@ gimple_needing_rewrite_undefined (gimple *stmt, bool shift_count)
   /* VCE from integral types to a integral types but with
      a smaller precision need to be changed into casts
      to be well defined. */
-  if (gimple_assign_rhs_code (stmt) == VIEW_CONVERT_EXPR
+  if (gimple_assign_rhs_code (as) == VIEW_CONVERT_EXPR
       && INTEGRAL_TYPE_P (TREE_TYPE (TREE_OPERAND (rhs, 0)))
       && is_gimple_val (TREE_OPERAND (rhs, 0))
       && TYPE_PRECISION (lhs_type)

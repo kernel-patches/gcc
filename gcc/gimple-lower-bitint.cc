@@ -218,9 +218,10 @@ maybe_cast_middle_bitint (gimple_stmt_iterator *gsi, tree op, tree &type)
 bool
 mergeable_op (gimple *stmt)
 {
-  if (!is_gimple_assign (stmt))
+  gassign *stmt_a = dyn_cast<gassign *> (stmt);
+  if (!stmt_a)
     return false;
-  switch (gimple_assign_rhs_code (stmt))
+  switch (gimple_assign_rhs_code (stmt_a))
     {
     case PLUS_EXPR:
     case MINUS_EXPR:
@@ -235,7 +236,7 @@ mergeable_op (gimple *stmt)
       return true;
     case LSHIFT_EXPR:
       {
-	tree cnt = gimple_assign_rhs2 (stmt);
+	tree cnt = gimple_assign_rhs2 (stmt_a);
 	if (tree_fits_uhwi_p (cnt)
 	    && tree_to_uhwi (cnt) < (unsigned HOST_WIDE_INT) limb_prec)
 	  return true;
@@ -244,9 +245,9 @@ mergeable_op (gimple *stmt)
     CASE_CONVERT:
     case VIEW_CONVERT_EXPR:
       {
-	tree lhs_type = TREE_TYPE (gimple_assign_lhs (stmt));
-	tree rhs_type = TREE_TYPE (gimple_assign_rhs1 (stmt));
-	if (TREE_CODE (gimple_assign_rhs1 (stmt)) == SSA_NAME
+	tree lhs_type = TREE_TYPE (gimple_assign_lhs (stmt_a));
+	tree rhs_type = TREE_TYPE (gimple_assign_rhs1 (stmt_a));
+	if (TREE_CODE (gimple_assign_rhs1 (stmt_a)) == SSA_NAME
 	    && BITINT_TYPE_P (lhs_type)
 	    && BITINT_TYPE_P (rhs_type)
 	    && bitint_precision_kind (lhs_type) >= bitint_prec_large
@@ -332,16 +333,17 @@ optimizable_arith_overflow (gimple *stmt)
       gimple *g = USE_STMT (use_p);
       if (is_gimple_debug (g))
 	continue;
-      if (!is_gimple_assign (g) || gimple_bb (g) != gimple_bb (stmt))
+      gassign *use_g = dyn_cast<gassign *> (g);
+      if (!use_g || gimple_bb (g) != gimple_bb (stmt))
 	return 0;
-      if (gimple_assign_rhs_code (g) == REALPART_EXPR)
+      if (gimple_assign_rhs_code (use_g) == REALPART_EXPR)
 	{
 	  if ((seen & 1) != 0)
 	    return 0;
 	  seen |= 1;
-	  realpart = g;
+	  realpart = use_g;
 	}
-      else if (gimple_assign_rhs_code (g) == IMAGPART_EXPR)
+      else if (gimple_assign_rhs_code (use_g) == IMAGPART_EXPR)
 	{
 	  if ((seen & 2) != 0)
 	    return 0;
@@ -349,7 +351,7 @@ optimizable_arith_overflow (gimple *stmt)
 
 	  use_operand_p use2_p;
 	  gimple *use_stmt;
-	  tree lhs2 = gimple_assign_lhs (g);
+	  tree lhs2 = gimple_assign_lhs (use_g);
 	  if (SSA_NAME_OCCURS_IN_ABNORMAL_PHI (lhs2))
 	    return 0;
 	  if (!single_imm_use (lhs2, &use2_p, &use_stmt)
@@ -407,13 +409,13 @@ comparison_op (gimple *stmt, tree *pop1, tree *pop2)
       op1 = gimple_cond_lhs (stmt);
       op2 = gimple_cond_rhs (stmt);
     }
-  else if (is_gimple_assign (stmt))
+  else if (auto assign = dyn_cast<gassign *> (stmt))
     {
-      code = gimple_assign_rhs_code (stmt);
-      op1 = gimple_assign_rhs1 (stmt);
+      code = gimple_assign_rhs_code (assign);
+      op1 = gimple_assign_rhs1 (assign);
       if (TREE_CODE_CLASS (code) == tcc_comparison
 	  || TREE_CODE_CLASS (code) == tcc_binary)
-	op2 = gimple_assign_rhs2 (stmt);
+	op2 = gimple_assign_rhs2 (assign);
     }
   if (TREE_CODE_CLASS (code) != tcc_comparison)
     return ERROR_MARK;
@@ -693,7 +695,7 @@ bitint_large_huge::limb_access (tree type, tree var, tree idx, bool write_p,
     }
   if (!write_p && !useless_type_conversion_p (atype, ltype))
     {
-      gimple *g = gimple_build_assign (make_ssa_name (m_limb_type), ret);
+      gassign *g = gimple_build_assign (make_ssa_name (m_limb_type), ret);
       insert_before (g);
       ret = gimple_assign_lhs (g);
       ret = build1 (NOP_EXPR, atype, ret);
@@ -1037,13 +1039,14 @@ bitint_large_huge::handle_operand (tree op, tree idx)
 			   : profile_probability::unlikely ()),
 		       edge_true, edge_false);
 	      tree c1 = limb_access (TREE_TYPE (op), c, ridx, false);
-	      g = gimple_build_assign (make_ssa_name (TREE_TYPE (c1)), c1);
-	      insert_before (g);
-	      c1 = gimple_assign_lhs (g);
+	      gassign *a
+		= gimple_build_assign (make_ssa_name (TREE_TYPE (c1)), c1);
+	      insert_before (a);
+	      c1 = gimple_assign_lhs (a);
 	      tree c2 = limb_access (TREE_TYPE (op), c, ridx2, false);
-	      g = gimple_build_assign (make_ssa_name (TREE_TYPE (c2)), c2);
-	      insert_before (g);
-	      c2 = gimple_assign_lhs (g);
+	      a = gimple_build_assign (make_ssa_name (TREE_TYPE (c2)), c2);
+	      insert_before (a);
+	      c2 = gimple_assign_lhs (a);
 	      tree c3 = build_int_cst (m_limb_type, ext);
 	      m_gsi = gsi_after_labels (edge_true->dest);
 	      m_data[m_data_cnt] = make_ssa_name (m_limb_type);
@@ -1095,9 +1098,9 @@ bitint_large_huge::handle_operand (tree op, tree idx)
 	      insert_before (g);
 	    }
 	  t = limb_access (TREE_TYPE (op), c, ridx, false);
-	  g = gimple_build_assign (make_ssa_name (TREE_TYPE (t)), t);
-	  insert_before (g);
-	  t = gimple_assign_lhs (g);
+	  gassign *a = gimple_build_assign (make_ssa_name (TREE_TYPE (t)), t);
+	  insert_before (a);
+	  t = gimple_assign_lhs (a);
 	}
       else if (m_data[m_data_cnt + 1] == integer_type_node)
 	{
@@ -1134,9 +1137,10 @@ bitint_large_huge::handle_operand (tree op, tree idx)
 		  insert_before (g);
 		}
 	      c = limb_access (TREE_TYPE (op), c, ridx, false);
-	      g = gimple_build_assign (make_ssa_name (TREE_TYPE (c)), c);
-	      insert_before (g);
-	      c = gimple_assign_lhs (g);
+	      gassign *a
+		= gimple_build_assign (make_ssa_name (TREE_TYPE (c)), c);
+	      insert_before (a);
+	      c = gimple_assign_lhs (a);
 	    }
 	  tree c2 = build_int_cst (m_limb_type, ext);
 	  m_gsi = gsi_after_labels (edge_true->dest);
@@ -1783,24 +1787,26 @@ bitint_large_huge::handle_cast (tree lhs_type, tree rhs1, tree idx)
 	    r1 = add_cast (m_limb_type, rhs1);
 	  if (TYPE_PRECISION (rhs_type) > limb_prec)
 	    {
-	      g = gimple_build_assign (make_ssa_name (rhs_type),
-				       RSHIFT_EXPR, rhs1,
-				       build_int_cst (unsigned_type_node,
-						      limb_prec));
-	      insert_before (g);
-	      r2 = add_cast (m_limb_type, gimple_assign_lhs (g));
+	      gassign *a = gimple_build_assign (make_ssa_name (rhs_type),
+						RSHIFT_EXPR, rhs1,
+						build_int_cst
+						(unsigned_type_node,
+						 limb_prec));
+	      insert_before (a);
+	      r2 = add_cast (m_limb_type, gimple_assign_lhs (a));
 	    }
 	  if (TYPE_UNSIGNED (rhs_type))
 	    rext = build_zero_cst (m_limb_type);
 	  else
 	    {
 	      rext = add_cast (signed_type_for (m_limb_type), r2 ? r2 : r1);
-	      g = gimple_build_assign (make_ssa_name (TREE_TYPE (rext)),
+	      gassign *a
+		= gimple_build_assign (make_ssa_name (TREE_TYPE (rext)),
 				       RSHIFT_EXPR, rext,
 				       build_int_cst (unsigned_type_node,
 						      limb_prec - 1));
-	      insert_before (g);
-	      rext = add_cast (m_limb_type, gimple_assign_lhs (g));
+	      insert_before (a);
+	      rext = add_cast (m_limb_type, gimple_assign_lhs (a));
 	    }
 	  m_init_gsi = m_gsi;
 	  if (gsi_end_p (m_init_gsi))
@@ -1948,11 +1954,11 @@ bitint_large_huge::handle_bit_field_ref (tree op, tree idx)
 	{
 	  bfr = build3 (BIT_FIELD_REF, type, TREE_OPERAND (op, 0),
 			TYPE_SIZE (type), TREE_OPERAND (op, 2));
-	  g = gimple_build_assign (make_ssa_name (type),
-				   BIT_FIELD_REF, bfr);
-	  gimple_set_location (g, m_loc);
-	  gsi_insert_after (&m_init_gsi, g, GSI_NEW_STMT);
-	  bfr = gimple_assign_lhs (g);
+	  gassign *a = gimple_build_assign (make_ssa_name (type),
+					    BIT_FIELD_REF, bfr);
+	  gimple_set_location (a, m_loc);
+	  gsi_insert_after (&m_init_gsi, a, GSI_NEW_STMT);
+	  bfr = gimple_assign_lhs (a);
 	}
       else
 	bfr = TREE_OPERAND (op, 0);
@@ -2265,22 +2271,24 @@ bitint_large_huge::handle_load (gimple *stmt, tree idx)
 	}
       if (bo_shift)
 	{
-	  g = gimple_build_assign (make_ssa_name (m_limb_type), RSHIFT_EXPR,
+	  gassign *a
+	    = gimple_build_assign (make_ssa_name (m_limb_type), RSHIFT_EXPR,
 				   iv, build_int_cst (unsigned_type_node,
 						      bo_shift));
-	  insert_before (g);
-	  iv = gimple_assign_lhs (g);
+	  insert_before (a);
+	  iv = gimple_assign_lhs (a);
 	}
       if (iv2)
 	{
-	  g = gimple_build_assign (make_ssa_name (m_limb_type), LSHIFT_EXPR,
+	  gassign *a
+	    = gimple_build_assign (make_ssa_name (m_limb_type), LSHIFT_EXPR,
 				   iv2, build_int_cst (unsigned_type_node,
 						       limb_prec - bo_shift));
-	  insert_before (g);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type), BIT_IOR_EXPR,
-				   gimple_assign_lhs (g), iv);
-	  insert_before (g);
-	  iv = gimple_assign_lhs (g);
+	  insert_before (a);
+	  a = gimple_build_assign (make_ssa_name (m_limb_type), BIT_IOR_EXPR,
+				   gimple_assign_lhs (a), iv);
+	  insert_before (a);
+	  iv = gimple_assign_lhs (a);
 	  if (m_data[m_data_cnt])
 	    m_data[m_data_cnt] = iv2;
 	}
@@ -2492,16 +2500,16 @@ bitint_large_huge::handle_operand_addr (tree op, gimple *stmt,
       if (nelts > 1)
 	{
 	  tree lp = build_int_cst (unsigned_type_node, limb_prec);
-	  g = gimple_build_assign (make_ssa_name (op_type),
-				   RSHIFT_EXPR, op, lp);
-	  insert_before (g);
-	  tree t2 = gimple_assign_lhs (g);
+	  gassign *a = gimple_build_assign (make_ssa_name (op_type),
+					    RSHIFT_EXPR, op, lp);
+	  insert_before (a);
+	  tree t2 = gimple_assign_lhs (a);
 	  t2 = add_cast (m_limb_type, t2);
 	  v = build4 (ARRAY_REF, m_limb_type, var,
 		      bitint_big_endian ? size_zero_node : size_one_node,
 		      NULL_TREE, NULL_TREE);
-	  g = gimple_build_assign (v, t2);
-	  insert_before (g);
+	  a = gimple_build_assign (v, t2);
+	  insert_before (a);
 	}
       ret = build_fold_addr_expr (var);
       if (!stmt_ends_bb_p (gsi_stmt (m_gsi)))
@@ -2684,7 +2692,7 @@ do_ret:
       gcc_assert (c1 <= c2);
       if (c1 != c2)
 	{
-	  gimple *g
+	  gassign *g
 	    = gimple_build_assign (make_ssa_name (TREE_TYPE (ret)),
 				   POINTER_PLUS_EXPR, ret,
 				   size_int ((c2 - c1) * m_limb_size));
@@ -3562,54 +3570,55 @@ bitint_large_huge::lower_shift_stmt (tree obj, gimple *stmt)
       if (pow2p_hwi (limb_prec))
 	{
 	  tree lpm1 = build_int_cst (TREE_TYPE (n), limb_prec - 1);
-	  g = gimple_build_assign (n1, BIT_AND_EXPR, n, lpm1);
-	  insert_before (g);
-	  g = gimple_build_assign (useless_type_conversion_p (sizetype,
+	  gassign *a = gimple_build_assign (n1, BIT_AND_EXPR, n, lpm1);
+	  insert_before (a);
+	  a = gimple_build_assign (useless_type_conversion_p (sizetype,
 							      TREE_TYPE (n))
 				   ? n2 : make_ssa_name (TREE_TYPE (n)),
 				   RSHIFT_EXPR, n,
 				   build_int_cst (TREE_TYPE (n),
 						  exact_log2 (limb_prec)));
-	  insert_before (g);
-	  if (gimple_assign_lhs (g) != n2)
+	  insert_before (a);
+	  if (gimple_assign_lhs (a) != n2)
 	    {
-	      g = gimple_build_assign (n2, NOP_EXPR, gimple_assign_lhs (g));
-	      insert_before (g);
+	      a = gimple_build_assign (n2, NOP_EXPR, gimple_assign_lhs (a));
+	      insert_before (a);
 	    }
-	  g = gimple_build_assign (make_ssa_name (TREE_TYPE (n)),
+	  a = gimple_build_assign (make_ssa_name (TREE_TYPE (n)),
 				   NEGATE_EXPR, n1);
-	  insert_before (g);
-	  g = gimple_build_assign (n4, BIT_AND_EXPR, gimple_assign_lhs (g),
+	  insert_before (a);
+	  a = gimple_build_assign (n4, BIT_AND_EXPR, gimple_assign_lhs (a),
 				   lpm1);
-	  insert_before (g);
+	  insert_before (a);
 	}
       else
 	{
 	  tree lp = build_int_cst (TREE_TYPE (n), limb_prec);
-	  g = gimple_build_assign (n1, TRUNC_MOD_EXPR, n, lp);
-	  insert_before (g);
-	  g = gimple_build_assign (useless_type_conversion_p (sizetype,
+	  gassign *a = gimple_build_assign (n1, TRUNC_MOD_EXPR, n, lp);
+	  insert_before (a);
+	  a = gimple_build_assign (useless_type_conversion_p (sizetype,
 							      TREE_TYPE (n))
 				   ? n2 : make_ssa_name (TREE_TYPE (n)),
 				   TRUNC_DIV_EXPR, n, lp);
-	  insert_before (g);
-	  if (gimple_assign_lhs (g) != n2)
+	  insert_before (a);
+	  if (gimple_assign_lhs (a) != n2)
 	    {
-	      g = gimple_build_assign (n2, NOP_EXPR, gimple_assign_lhs (g));
-	      insert_before (g);
+	      a = gimple_build_assign (n2, NOP_EXPR, gimple_assign_lhs (a));
+	      insert_before (a);
 	    }
-	  g = gimple_build_assign (make_ssa_name (TREE_TYPE (n)),
+	  a = gimple_build_assign (make_ssa_name (TREE_TYPE (n)),
 				   MINUS_EXPR, lp, n1);
-	  insert_before (g);
-	  g = gimple_build_assign (n4, TRUNC_MOD_EXPR, gimple_assign_lhs (g),
+	  insert_before (a);
+	  a = gimple_build_assign (n4, TRUNC_MOD_EXPR, gimple_assign_lhs (a),
 				   lp);
-	  insert_before (g);
+	  insert_before (a);
 	}
-      g = gimple_build_assign (make_ssa_name (boolean_type_node), NE_EXPR, n1,
+      gassign *a
+	= gimple_build_assign (make_ssa_name (boolean_type_node), NE_EXPR, n1,
 			       build_zero_cst (TREE_TYPE (n)));
-      insert_before (g);
-      g = gimple_build_assign (n3, NOP_EXPR, gimple_assign_lhs (g));
-      insert_before (g);
+      insert_before (a);
+      a = gimple_build_assign (n3, NOP_EXPR, gimple_assign_lhs (a));
+      insert_before (a);
     }
   tree p = build_int_cst (sizetype,
 			  prec / limb_prec - (prec % limb_prec == 0));
@@ -3754,30 +3763,30 @@ bitint_large_huge::lower_shift_stmt (tree obj, gimple *stmt)
 	  if_then (g, profile_probability::likely (), edge_true, edge_false);
 	  m_data_cnt = 0;
 	  t1 = handle_operand (rhs1, idx);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type),
-				   RSHIFT_EXPR, t1, n1);
-	  insert_before (g);
-	  t1 = gimple_assign_lhs (g);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type),
+	  gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+					    RSHIFT_EXPR, t1, n1);
+	  insert_before (a);
+	  t1 = gimple_assign_lhs (a);
+	  a = gimple_build_assign (make_ssa_name (m_limb_type),
 				   LSHIFT_EXPR, ext, n4);
-	  insert_before (g);
-	  tree t2 = gimple_assign_lhs (g);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type),
+	  insert_before (a);
+	  tree t2 = gimple_assign_lhs (a);
+	  a = gimple_build_assign (make_ssa_name (m_limb_type),
 				   BIT_IOR_EXPR, t1, t2);
-	  insert_before (g);
-	  t1 = gimple_assign_lhs (g);
+	  insert_before (a);
+	  t1 = gimple_assign_lhs (a);
 	  idxmn2 = make_ssa_name (sizetype);
-	  g = gimple_build_assign (idxmn2, bitint_big_endian
+	  a = gimple_build_assign (idxmn2, bitint_big_endian
 					   ? PLUS_EXPR : MINUS_EXPR, idx, n2);
-	  insert_before (g);
+	  insert_before (a);
 	  l = limb_access (TREE_TYPE (lhs), obj, idxmn2, true);
-	  g = gimple_build_assign (l, t1);
-	  insert_before (g);
+	  a = gimple_build_assign (l, t1);
+	  insert_before (a);
 	  idx_next = make_ssa_name (sizetype);
-	  g = gimple_build_assign (idx_next, PLUS_EXPR, idx,
+	  a = gimple_build_assign (idx_next, PLUS_EXPR, idx,
 				   bitint_big_endian
 				   ? size_int (-1) : size_one_node);
-	  insert_before (g);
+	  insert_before (a);
 	  m_gsi = gsi_for_stmt (final_stmt);
 	  tree nidx = make_ssa_name (sizetype);
 	  phi = create_phi_node (nidx, gsi_bb (m_gsi));
@@ -3788,41 +3797,42 @@ bitint_large_huge::lower_shift_stmt (tree obj, gimple *stmt)
 	  add_phi_arg (phi, idx_next, edge_true, UNKNOWN_LOCATION);
 	  idx = nidx;
 	}
-      g = gimple_build_assign (make_ssa_name (sizetype),
-			       bitint_big_endian ? PLUS_EXPR : MINUS_EXPR,
-			       idx, n2);
-      insert_before (g);
-      idx = gimple_assign_lhs (g);
+      gassign *a = gimple_build_assign (make_ssa_name (sizetype),
+					bitint_big_endian
+					? PLUS_EXPR : MINUS_EXPR,
+					idx, n2);
+      insert_before (a);
+      idx = gimple_assign_lhs (a);
       tree sext = ext;
       if (!TYPE_UNSIGNED (type))
 	sext = add_cast (signed_type_for (m_limb_type), ext);
-      g = gimple_build_assign (make_ssa_name (TREE_TYPE (sext)),
+      a = gimple_build_assign (make_ssa_name (TREE_TYPE (sext)),
 			       RSHIFT_EXPR, sext, n1);
-      insert_before (g);
-      t1 = gimple_assign_lhs (g);
+      insert_before (a);
+      t1 = gimple_assign_lhs (a);
       if (!TYPE_UNSIGNED (type))
 	{
 	  t1 = add_cast (m_limb_type, t1);
-	  g = gimple_build_assign (make_ssa_name (TREE_TYPE (sext)),
+	  a = gimple_build_assign (make_ssa_name (TREE_TYPE (sext)),
 				   RSHIFT_EXPR, sext,
 				   build_int_cst (TREE_TYPE (n),
 						  limb_prec - 1));
-	  insert_before (g);
-	  ext = add_cast (m_limb_type, gimple_assign_lhs (g));
+	  insert_before (a);
+	  ext = add_cast (m_limb_type, gimple_assign_lhs (a));
 	}
       else
 	ext = build_zero_cst (m_limb_type);
       l = limb_access (TREE_TYPE (lhs), obj, idx, true);
-      g = gimple_build_assign (l, t1);
-      insert_before (g);
-      g = gimple_build_assign (make_ssa_name (sizetype), PLUS_EXPR, idx,
+      a = gimple_build_assign (l, t1);
+      insert_before (a);
+      a = gimple_build_assign (make_ssa_name (sizetype), PLUS_EXPR, idx,
 			       bitint_big_endian
 			       ? size_int (-1) : size_one_node);
-      insert_before (g);
+      insert_before (a);
       tree p2 = p;
       if (bitint_big_endian)
 	{
-	  tree new_idx = gimple_assign_lhs (g);
+	  tree new_idx = gimple_assign_lhs (a);
 	  g = gimple_build_cond (NE_EXPR, idx, size_zero_node,
 				 NULL_TREE, NULL_TREE);
 	  idx = new_idx;
@@ -3834,7 +3844,7 @@ bitint_large_huge::lower_shift_stmt (tree obj, gimple *stmt)
 	    p2 = build_int_cst (sizetype,
 				CEIL (prec, abi_limb_prec)
 				* abi_limb_prec / limb_prec - 1);
-	  idx = gimple_assign_lhs (g);
+	  idx = gimple_assign_lhs (a);
 	  g = gimple_build_cond (LE_EXPR, idx, p2, NULL_TREE, NULL_TREE);
 	}
       if_then (g, profile_probability::likely (), edge_true, edge_false);
@@ -3888,10 +3898,10 @@ bitint_large_huge::lower_shift_stmt (tree obj, gimple *stmt)
 	    n2pn3 = int_const_binop (MINUS_EXPR, p, n2pn3);
 	  else
 	    {
-	      g = gimple_build_assign (make_ssa_name (sizetype),
-				       MINUS_EXPR, p, n2pn3);
-	      insert_before (g);
-	      n2pn3 = gimple_assign_lhs (g);
+	      gassign *a = gimple_build_assign (make_ssa_name (sizetype),
+						MINUS_EXPR, p, n2pn3);
+	      insert_before (a);
+	      n2pn3 = gimple_assign_lhs (a);
 	    }
 	}
       /* For LSHIFT_EXPR, we can use handle_operand with non-INTEGER_CST
@@ -3925,30 +3935,30 @@ bitint_large_huge::lower_shift_stmt (tree obj, gimple *stmt)
       m_data_cnt = 0;
       tree t1 = handle_operand (rhs1, idxmn2);
       m_first = false;
-      g = gimple_build_assign (make_ssa_name (m_limb_type),
-			       LSHIFT_EXPR, t1, n1);
-      insert_before (g);
-      t1 = gimple_assign_lhs (g);
+      gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+					LSHIFT_EXPR, t1, n1);
+      insert_before (a);
+      t1 = gimple_assign_lhs (a);
       if (!integer_zerop (n3))
 	{
 	  m_data_cnt = 0;
 	  tree t2 = handle_operand (rhs1, idxmn2mn3);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type),
+	  a = gimple_build_assign (make_ssa_name (m_limb_type),
 				   RSHIFT_EXPR, t2, n4);
-	  insert_before (g);
-	  t2 = gimple_assign_lhs (g);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type),
+	  insert_before (a);
+	  t2 = gimple_assign_lhs (a);
+	  a = gimple_build_assign (make_ssa_name (m_limb_type),
 				   BIT_IOR_EXPR, t1, t2);
-	  insert_before (g);
-	  t1 = gimple_assign_lhs (g);
+	  insert_before (a);
+	  t1 = gimple_assign_lhs (a);
 	}
       tree l = limb_access (TREE_TYPE (lhs), obj, idx, true);
-      g = gimple_build_assign (l, t1);
-      insert_before (g);
-      g = gimple_build_assign (idx_next, PLUS_EXPR, idx,
+      a = gimple_build_assign (l, t1);
+      insert_before (a);
+      a = gimple_build_assign (idx_next, PLUS_EXPR, idx,
 			       bitint_big_endian
 			       ? size_one_node : size_int (-1));
-      insert_before (g);
+      insert_before (a);
       tree sn2pn3 = add_cast (ssizetype, n2pn3);
       g = gimple_build_cond (bitint_big_endian ? LE_EXPR : GE_EXPR,
 			     add_cast (ssizetype, idx_next), sn2pn3,
@@ -3976,18 +3986,18 @@ bitint_large_huge::lower_shift_stmt (tree obj, gimple *stmt)
 	  insert_before (g);
 	  m_data_cnt = 0;
 	  t1 = handle_operand (rhs1, idxmn2);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type),
-				   LSHIFT_EXPR, t1, n1);
-	  insert_before (g);
-	  t1 = gimple_assign_lhs (g);
+	  gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+					    LSHIFT_EXPR, t1, n1);
+	  insert_before (a);
+	  t1 = gimple_assign_lhs (a);
 	  l = limb_access (TREE_TYPE (lhs), obj, idx, true);
-	  g = gimple_build_assign (l, t1);
-	  insert_before (g);
+	  a = gimple_build_assign (l, t1);
+	  insert_before (a);
 	  idx_next = make_ssa_name (sizetype);
-	  g = gimple_build_assign (idx_next, PLUS_EXPR, idx,
+	  a = gimple_build_assign (idx_next, PLUS_EXPR, idx,
 				   bitint_big_endian
 				   ? size_one_node : size_int (-1));
-	  insert_before (g);
+	  insert_before (a);
 	  m_gsi = gsi_for_stmt (final_stmt);
 	  tree nidx = make_ssa_name (sizetype);
 	  phi = create_phi_node (nidx, gsi_bb (m_gsi));
@@ -4048,12 +4058,13 @@ bitint_large_huge::lower_shift_stmt (tree obj, gimple *stmt)
 	      else
 		{
 		  v = add_cast (signed_type_for (m_limb_type), v);
-		  g = gimple_build_assign (make_ssa_name (TREE_TYPE (v)),
+		  gassign *a
+		    = gimple_build_assign (make_ssa_name (TREE_TYPE (v)),
 					   RSHIFT_EXPR, v,
 					   build_int_cst (unsigned_type_node,
 							  limb_prec - 1));
-		  insert_before (g);
-		  v = add_cast (m_limb_type, gimple_assign_lhs (g));
+		  insert_before (a);
+		  v = add_cast (m_limb_type, gimple_assign_lhs (a));
 		}
 	      l = limb_access (TREE_TYPE (lhs), obj, p2, true);
 	      g = gimple_build_assign (l, v);
@@ -4076,15 +4087,15 @@ bitint_large_huge::lower_shift_stmt (tree obj, gimple *stmt)
 	    {
 	      tree l = limb_access (TREE_TYPE (lhs), obj, p, true);
 	      v = make_ssa_name (m_limb_type);
-	      g = gimple_build_assign (v, l);
-	      insert_before (g);
+	      gassign *a = gimple_build_assign (v, l);
+	      insert_before (a);
 	      v = add_cast (signed_type_for (m_limb_type), v);
-	      g = gimple_build_assign (make_ssa_name (TREE_TYPE (v)),
+	      a = gimple_build_assign (make_ssa_name (TREE_TYPE (v)),
 				       RSHIFT_EXPR, v,
 				       build_int_cst (unsigned_type_node,
 						      limb_prec - 1));
-	      insert_before (g);
-	      v = add_cast (m_limb_type, gimple_assign_lhs (g));
+	      insert_before (a);
+	      v = add_cast (m_limb_type, gimple_assign_lhs (a));
 	    }
 	  tree l = limb_access (TREE_TYPE (lhs), obj, p2, true);
 	  g = gimple_build_assign (l, v);
@@ -4308,19 +4319,19 @@ bitint_large_huge::lower_float_conv_stmt (tree obj, gimple *stmt)
 	  tree val;
 	  if (prec < 0)
 	    {
-	      g = gimple_build_assign (make_ssa_name (m_limb_type),
-				       limb_access (type, obj,
-						    size_int (i - 2),
-						    true));
-	      insert_before (g);
+	      gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+						limb_access (type, obj,
+							     size_int (i - 2),
+							     true));
+	      insert_before (a);
 	      val = add_cast (signed_type_for (m_limb_type),
-			      gimple_assign_lhs (g));
-	      g = gimple_build_assign (make_ssa_name (TREE_TYPE (val)),
+			      gimple_assign_lhs (a));
+	      a = gimple_build_assign (make_ssa_name (TREE_TYPE (val)),
 				       RSHIFT_EXPR, val,
 				       build_int_cst (unsigned_type_node,
 						      limb_prec - 1));
-	      insert_before (g);
-	      val = add_cast (m_limb_type, gimple_assign_lhs (g));
+	      insert_before (a);
+	      val = add_cast (m_limb_type, gimple_assign_lhs (a));
 	    }
 	  else
 	    val = build_zero_cst (m_limb_type);
@@ -4356,7 +4367,6 @@ bitint_large_huge::arith_overflow_extract_bits (unsigned int start,
 {
   unsigned startlimb = start / limb_prec;
   unsigned endlimb = (end - 1) / limb_prec;
-  gimple *g;
 
   if ((start % limb_prec) == 0 && (end % limb_prec) == 0)
     return l;
@@ -4366,30 +4376,31 @@ bitint_large_huge::arith_overflow_extract_bits (unsigned int start,
 	{
 	  wide_int w = wi::shifted_mask (start % limb_prec,
 					 end - start, false, limb_prec);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type),
-				   BIT_AND_EXPR, l,
-				   wide_int_to_tree (m_limb_type, w));
-	  insert_before (g);
-	  return gimple_assign_lhs (g);
+	  gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+					    BIT_AND_EXPR, l,
+					    wide_int_to_tree (m_limb_type, w));
+	  insert_before (a);
+	  return gimple_assign_lhs (a);
 	}
       unsigned int shift = start % limb_prec;
       if ((end % limb_prec) != 0)
 	{
 	  unsigned int lshift = (-end) % limb_prec;
 	  shift += lshift;
-	  g = gimple_build_assign (make_ssa_name (m_limb_type),
-				   LSHIFT_EXPR, l,
-				   build_int_cst (unsigned_type_node,
-						  lshift));
-	  insert_before (g);
-	  l = gimple_assign_lhs (g);
+	  gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+					    LSHIFT_EXPR, l,
+					    build_int_cst (unsigned_type_node,
+							   lshift));
+	  insert_before (a);
+	  l = gimple_assign_lhs (a);
 	}
       l = add_cast (signed_type_for (m_limb_type), l);
-      g = gimple_build_assign (make_ssa_name (TREE_TYPE (l)),
-			       RSHIFT_EXPR, l,
-			       build_int_cst (unsigned_type_node, shift));
-      insert_before (g);
-      return add_cast (m_limb_type, gimple_assign_lhs (g));
+      gassign *a = gimple_build_assign (make_ssa_name (TREE_TYPE (l)),
+					RSHIFT_EXPR, l,
+					build_int_cst (unsigned_type_node,
+						       shift));
+      insert_before (a);
+      return add_cast (m_limb_type, gimple_assign_lhs (a));
     }
   else if (limb == startlimb)
     {
@@ -4397,12 +4408,12 @@ bitint_large_huge::arith_overflow_extract_bits (unsigned int start,
 	return l;
       if (!check_zero)
 	l = add_cast (signed_type_for (m_limb_type), l);
-      g = gimple_build_assign (make_ssa_name (TREE_TYPE (l)),
-			       RSHIFT_EXPR, l,
-			       build_int_cst (unsigned_type_node,
-					      start % limb_prec));
-      insert_before (g);
-      l = gimple_assign_lhs (g);
+      gassign *a = gimple_build_assign (make_ssa_name (TREE_TYPE (l)),
+					RSHIFT_EXPR, l,
+					build_int_cst (unsigned_type_node,
+						       start % limb_prec));
+      insert_before (a);
+      l = gimple_assign_lhs (a);
       if (!check_zero)
 	l = add_cast (m_limb_type, l);
       return l;
@@ -4414,23 +4425,24 @@ bitint_large_huge::arith_overflow_extract_bits (unsigned int start,
       if (check_zero)
 	{
 	  wide_int w = wi::mask (end % limb_prec, false, limb_prec);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type),
-				   BIT_AND_EXPR, l,
-				   wide_int_to_tree (m_limb_type, w));
-	  insert_before (g);
-	  return gimple_assign_lhs (g);
+	  gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+					    BIT_AND_EXPR, l,
+					    wide_int_to_tree (m_limb_type, w));
+	  insert_before (a);
+	  return gimple_assign_lhs (a);
 	}
       unsigned int shift = (-end) % limb_prec;
-      g = gimple_build_assign (make_ssa_name (m_limb_type),
-			       LSHIFT_EXPR, l,
-			       build_int_cst (unsigned_type_node, shift));
-      insert_before (g);
-      l = add_cast (signed_type_for (m_limb_type), gimple_assign_lhs (g));
-      g = gimple_build_assign (make_ssa_name (TREE_TYPE (l)),
+      gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+					LSHIFT_EXPR, l,
+					build_int_cst (unsigned_type_node,
+						       shift));
+      insert_before (a);
+      l = add_cast (signed_type_for (m_limb_type), gimple_assign_lhs (a));
+      a = gimple_build_assign (make_ssa_name (TREE_TYPE (l)),
 			       RSHIFT_EXPR, l,
 			       build_int_cst (unsigned_type_node, shift));
-      insert_before (g);
-      return add_cast (m_limb_type, gimple_assign_lhs (g));
+      insert_before (a);
+      return add_cast (m_limb_type, gimple_assign_lhs (a));
     }
   return l;
 }
@@ -4463,9 +4475,9 @@ bitint_large_huge::finish_arith_overflow (tree var, tree obj, tree type,
       tree r1 = limb_access (NULL_TREE, var,
 			     bitint_big_endian
 			     ? size_int (nelts - 1) : size_zero_node, true);
-      g = gimple_build_assign (make_ssa_name (m_limb_type), r1);
-      insert_before (g);
-      r1 = gimple_assign_lhs (g);
+      gassign *a = gimple_build_assign (make_ssa_name (m_limb_type), r1);
+      insert_before (a);
+      r1 = gimple_assign_lhs (a);
       if (!useless_type_conversion_p (lhs_type, TREE_TYPE (r1)))
 	r1 = add_cast (lhs_type, r1);
       if (TYPE_PRECISION (lhs_type) > limb_prec)
@@ -4473,18 +4485,18 @@ bitint_large_huge::finish_arith_overflow (tree var, tree obj, tree type,
 	  tree r2 = limb_access (NULL_TREE, var,
 				 bitint_big_endian
 				 ? size_int (nelts - 2) : size_one_node, true);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type), r2);
-	  insert_before (g);
-	  r2 = gimple_assign_lhs (g);
+	  gassign *a = gimple_build_assign (make_ssa_name (m_limb_type), r2);
+	  insert_before (a);
+	  r2 = gimple_assign_lhs (a);
 	  r2 = add_cast (lhs_type, r2);
-	  g = gimple_build_assign (make_ssa_name (lhs_type), LSHIFT_EXPR, r2,
+	  a = gimple_build_assign (make_ssa_name (lhs_type), LSHIFT_EXPR, r2,
 				   build_int_cst (unsigned_type_node,
 						  limb_prec));
-	  insert_before (g);
-	  g = gimple_build_assign (make_ssa_name (lhs_type), BIT_IOR_EXPR, r1,
-				   gimple_assign_lhs (g));
-	  insert_before (g);
-	  r1 = gimple_assign_lhs (g);
+	  insert_before (a);
+	  a = gimple_build_assign (make_ssa_name (lhs_type), BIT_IOR_EXPR, r1,
+				   gimple_assign_lhs (a));
+	  insert_before (a);
+	  r1 = gimple_assign_lhs (a);
 	}
       if (lhs_type != type)
 	r1 = add_cast (type, r1);
@@ -4634,11 +4646,10 @@ bitint_large_huge::finish_arith_overflow (tree var, tree obj, tree type,
 	  use_operand_p use_p;
 	  FOR_EACH_IMM_USE_FAST (use_p, ui, lhs)
 	    {
-	      g = USE_STMT (use_p);
-	      if (!is_gimple_assign (g)
-		  || gimple_assign_rhs_code (g) != IMAGPART_EXPR)
+	      gassign *stmt = dyn_cast<gassign *> (USE_STMT (use_p));
+	      if (!stmt || gimple_assign_rhs_code (stmt) != IMAGPART_EXPR)
 		continue;
-	      tree lhs2 = gimple_assign_lhs (g);
+	      tree lhs2 = gimple_assign_lhs (stmt);
 	      gimple *use_stmt;
 	      single_imm_use (lhs2, &use_p, &use_stmt);
 	      lhs2 = gimple_assign_lhs (use_stmt);
@@ -4973,10 +4984,11 @@ bitint_large_huge::lower_addsub_overflow (tree obj, gimple *stmt)
 		{
 		  tree lpm1 = build_int_cst (unsigned_type_node,
 					     limb_prec - 1);
-		  g = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs1)),
+		  gassign *a
+		    = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs1)),
 					   RSHIFT_EXPR, rhs1, lpm1);
-		  insert_before (g);
-		  rhs1 = add_cast (m_limb_type, gimple_assign_lhs (g));
+		  insert_before (a);
+		  rhs1 = add_cast (m_limb_type, gimple_assign_lhs (a));
 		}
 	    }
 	  if (TYPE_UNSIGNED (type1) || prec1 >= 0)
@@ -4991,10 +5003,11 @@ bitint_large_huge::lower_addsub_overflow (tree obj, gimple *stmt)
 		{
 		  tree lpm1 = build_int_cst (unsigned_type_node,
 					     limb_prec - 1);
-		  g = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs2)),
+		  gassign *a
+		    = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs2)),
 					   RSHIFT_EXPR, rhs2, lpm1);
-		  insert_before (g);
-		  rhs2 = add_cast (m_limb_type, gimple_assign_lhs (g));
+		  insert_before (a);
+		  rhs2 = add_cast (m_limb_type, gimple_assign_lhs (a));
 		}
 	    }
 	}
@@ -5086,24 +5099,25 @@ bitint_large_huge::lower_addsub_overflow (tree obj, gimple *stmt)
 		  tree l = arith_overflow_extract_bits (start, end, rhs, tidx,
 							check_zero);
 		  tree this_ovf = make_ssa_name (boolean_type_node);
+		  gassign *a;
 		  if (cmp_code != GT_EXPR && !check_zero)
 		    {
-		      g = gimple_build_assign (make_ssa_name (m_limb_type),
+		      a = gimple_build_assign (make_ssa_name (m_limb_type),
 					       PLUS_EXPR, l,
 					       build_int_cst (m_limb_type, 1));
-		      insert_before (g);
-		      g = gimple_build_assign (this_ovf, GT_EXPR,
-					       gimple_assign_lhs (g),
+		      insert_before (a);
+		      a = gimple_build_assign (this_ovf, GT_EXPR,
+					       gimple_assign_lhs (a),
 					       build_int_cst (m_limb_type, 1));
 		    }
 		  else
-		    g = gimple_build_assign (this_ovf, NE_EXPR, l, cmp);
-		  insert_before (g);
+		    a = gimple_build_assign (this_ovf, NE_EXPR, l, cmp);
+		  insert_before (a);
 		  if (cmp_code == GT_EXPR)
 		    {
 		      tree t = make_ssa_name (boolean_type_node);
-		      g = gimple_build_assign (t, BIT_IOR_EXPR, ovf, this_ovf);
-		      insert_before (g);
+		      a = gimple_build_assign (t, BIT_IOR_EXPR, ovf, this_ovf);
+		      insert_before (a);
 		      this_ovf = t;
 		    }
 		  tree this_ovf2 = NULL_TREE;
@@ -5389,24 +5403,24 @@ bitint_large_huge::lower_mul_overflow (tree obj, gimple *stmt)
 				size_int (bitint_big_endian
 					  ? nelts - 1 - startlimb
 					  :  startlimb), true);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type), l);
-	  insert_before (g);
-	  l = arith_overflow_extract_bits (start, end, gimple_assign_lhs (g),
+	  gassign *a = gimple_build_assign (make_ssa_name (m_limb_type), l);
+	  insert_before (a);
+	  l = arith_overflow_extract_bits (start, end, gimple_assign_lhs (a),
 					   startlimb, check_zero);
 	  ovf = make_ssa_name (boolean_type_node);
 	  if (check_zero)
-	    g = gimple_build_assign (ovf, NE_EXPR, l,
+	    a = gimple_build_assign (ovf, NE_EXPR, l,
 				     build_zero_cst (m_limb_type));
 	  else
 	    {
-	      g = gimple_build_assign (make_ssa_name (m_limb_type),
+	      a = gimple_build_assign (make_ssa_name (m_limb_type),
 				       PLUS_EXPR, l,
 				       build_int_cst (m_limb_type, 1));
-	      insert_before (g);
-	      g = gimple_build_assign (ovf, GT_EXPR, gimple_assign_lhs (g),
+	      insert_before (a);
+	      a = gimple_build_assign (ovf, GT_EXPR, gimple_assign_lhs (a),
 				       build_int_cst (m_limb_type, 1));
 	    }
-	  insert_before (g);
+	  insert_before (a);
 	}
       else
 	{
@@ -5435,9 +5449,9 @@ bitint_large_huge::lower_mul_overflow (tree obj, gimple *stmt)
 		idx = size_int (bitint_big_endian
 				? nelts - startlimb - 2 : startlimb + 1);
 	      tree l = limb_access (NULL_TREE, var ? var : obj, idx, true);
-	      g = gimple_build_assign (make_ssa_name (m_limb_type), l);
-	      insert_before (g);
-	      l = gimple_assign_lhs (g);
+	      gassign *a = gimple_build_assign (make_ssa_name (m_limb_type), l);
+	      insert_before (a);
+	      l = gimple_assign_lhs (a);
 	      if (i == 0 || i == 2)
 		l = arith_overflow_extract_bits (start, end, l,
 						 i == 0 ? startlimb : endlimb,
@@ -5445,11 +5459,11 @@ bitint_large_huge::lower_mul_overflow (tree obj, gimple *stmt)
 	      if (i == 0 && !check_zero)
 		{
 		  cmp = l;
-		  g = gimple_build_assign (make_ssa_name (m_limb_type),
+		  a = gimple_build_assign (make_ssa_name (m_limb_type),
 					   PLUS_EXPR, l,
 					   build_int_cst (m_limb_type, 1));
-		  insert_before (g);
-		  g = gimple_build_cond (GT_EXPR, gimple_assign_lhs (g),
+		  insert_before (a);
+		  g = gimple_build_cond (GT_EXPR, gimple_assign_lhs (a),
 					 build_int_cst (m_limb_type, 1),
 					 NULL_TREE, NULL_TREE);
 		}
@@ -5928,24 +5942,25 @@ bitint_large_huge::lower_bit_query (gimple *stmt)
 	      if (i == 0)
 		{
 		  first = rhs1;
-		  g = gimple_build_assign (make_ssa_name (m_limb_type),
-					   PLUS_EXPR, rhs1,
-					   build_int_cst (m_limb_type, 1));
-		  insert_before (g);
-		  g = gimple_build_cond (GT_EXPR, gimple_assign_lhs (g),
+		  gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+						    PLUS_EXPR, rhs1,
+						    build_int_cst (m_limb_type,
+								   1));
+		  insert_before (a);
+		  g = gimple_build_cond (GT_EXPR, gimple_assign_lhs (a),
 					 build_int_cst (m_limb_type, 1),
 					 NULL_TREE, NULL_TREE);
 		  insert_before (g);
 		}
 	      else
 		{
-		  g = gimple_build_assign (make_ssa_name (m_limb_type),
-					   BIT_XOR_EXPR, rhs1, first);
-		  insert_before (g);
+		  gassign *a = gimple_build_assign (make_ssa_name (m_limb_type),
+						    BIT_XOR_EXPR, rhs1, first);
+		  insert_before (a);
 		  tree stype = signed_type_for (m_limb_type);
 		  g = gimple_build_cond (LT_EXPR,
 					 add_cast (stype,
-						   gimple_assign_lhs (g)),
+						   gimple_assign_lhs (a)),
 					 build_zero_cst (stype),
 					 NULL_TREE, NULL_TREE);
 		  insert_before (g);
@@ -6040,6 +6055,11 @@ bitint_large_huge::lower_bit_query (gimple *stmt)
 	{
 	  g = gimple_build_builtin_unreachable (m_loc);
 	  insert_before (g);
+	  if (bb->loop_father->num)
+	    {
+	      remove_bb_from_loops (bb);
+	      add_bb_to_loop (bb, get_loop (cfun, 0));
+	    }
 	}
       m_gsi = gsi_for_stmt (stmt);
       g = gimple_build_call (fndecl, 1, gimple_phi_result (phi1));
@@ -6051,18 +6071,18 @@ bitint_large_huge::lower_bit_query (gimple *stmt)
 				 gimple_call_lhs (g));
       else
 	{
-	  g = gimple_build_assign (make_ssa_name (integer_type_node),
-				   PLUS_EXPR, gimple_phi_result (phi2),
-				   gimple_call_lhs (g));
-	  insert_before (g);
-	  edge e1 = split_block (gimple_bb (stmt), g);
+	  gassign *a = gimple_build_assign (make_ssa_name (integer_type_node),
+					    PLUS_EXPR, gimple_phi_result (phi2),
+					    gimple_call_lhs (g));
+	  insert_before (a);
+	  edge e1 = split_block (gimple_bb (stmt), a);
 	  edge e2 = make_edge (bb, e1->dest, EDGE_FALLTHRU);
 	  e2->probability = profile_probability::always ();
 	  set_immediate_dominator (CDI_DOMINATORS, e1->dest,
 				   get_immediate_dominator (CDI_DOMINATORS,
 							    e1->src));
 	  phi3 = create_phi_node (make_ssa_name (integer_type_node), e1->dest);
-	  add_phi_arg (phi3, gimple_assign_lhs (g), e1, UNKNOWN_LOCATION);
+	  add_phi_arg (phi3, gimple_assign_lhs (a), e1, UNKNOWN_LOCATION);
 	  add_phi_arg (phi3, arg1, e2, UNKNOWN_LOCATION);
 	  m_gsi = gsi_for_stmt (stmt);
 	  g = gimple_build_assign (lhs, gimple_phi_result (phi3));
@@ -6103,18 +6123,19 @@ bitint_large_huge::lower_bit_query (gimple *stmt)
 				       gimple_phi_result (phi1)));
       gimple_call_set_lhs (g, make_ssa_name (integer_type_node));
       insert_before (g);
-      g = gimple_build_assign (make_ssa_name (integer_type_node),
+      gassign *a;
+      a = gimple_build_assign (make_ssa_name (integer_type_node),
 			       PLUS_EXPR, gimple_call_lhs (g),
 			       gimple_phi_result (phi2));
-      insert_before (g);
+      insert_before (a);
       if (kind != bitint_prec_large)
 	{
-	  g = gimple_build_assign (make_ssa_name (integer_type_node),
-				   PLUS_EXPR, gimple_assign_lhs (g),
+	  a = gimple_build_assign (make_ssa_name (integer_type_node),
+				   PLUS_EXPR, gimple_assign_lhs (a),
 				   integer_one_node);
-	  insert_before (g);
+	  insert_before (a);
 	}
-      add_phi_arg (phi3, gimple_assign_lhs (g),
+      add_phi_arg (phi3, gimple_assign_lhs (a),
 		   find_edge (edge_bb, gimple_bb (stmt)), UNKNOWN_LOCATION);
       m_gsi = gsi_for_stmt (stmt);
       g = gimple_build_assign (lhs, gimple_phi_result (phi3));
@@ -6233,6 +6254,7 @@ bitint_large_huge::lower_bswap_bitreverse (tree obj, gimple *stmt)
 			       limb_prec - (prec % limb_prec));
       m_data_cnt = 0;
       tree t = handle_operand (arg, bitint_big_endian ? p : size_zero_node);
+      gassign *a;
       m_first = false;
       /* Nothing is needed to bswap 8 bits or bitreverse 1 bit, so just
 	 mask off higher bits in that case.  */
@@ -6242,58 +6264,58 @@ bitint_large_huge::lower_bswap_bitreverse (tree obj, gimple *stmt)
 	  t = make_ssa_name (m_limb_type);
 	  gimple_call_set_lhs (g, t);
 	  insert_before (g);
-	  g = gimple_build_assign (make_ssa_name (m_limb_type), RSHIFT_EXPR,
+	  a = gimple_build_assign (make_ssa_name (m_limb_type), RSHIFT_EXPR,
 				   t, n2);
 	}
       else
-	g = gimple_build_assign (make_ssa_name (m_limb_type), BIT_AND_EXPR,
+	a = gimple_build_assign (make_ssa_name (m_limb_type), BIT_AND_EXPR,
 				 t, build_int_cst (m_limb_type,
 						   ifn == IFN_BSWAP
 						   ? 0xff : 1));
-      insert_before (g);
-      t = gimple_assign_lhs (g);
+      insert_before (a);
+      t = gimple_assign_lhs (a);
       tree l = limb_access (TREE_TYPE (lhs), obj,
 			    bitint_big_endian ? size_zero_node : p, true);
-      g = gimple_build_assign (l, t);
-      insert_before (g);
+      a = gimple_build_assign (l, t);
+      insert_before (a);
       tree pm1 = build_int_cst (sizetype, prec / limb_prec - 1);
       tree idx_next;
       tree idx = create_loop (pm1, &idx_next);
       tree pmidx = make_ssa_name (sizetype);
-      g = gimple_build_assign (pmidx, MINUS_EXPR, p, idx);
-      insert_before (g);
+      a = gimple_build_assign (pmidx, MINUS_EXPR, p, idx);
+      insert_before (a);
       m_data_cnt = 0;
       t = handle_operand (arg, bitint_big_endian ? idx : pmidx);
       m_data_cnt = 0;
-      g = gimple_build_assign (make_ssa_name (m_limb_type), LSHIFT_EXPR,
+      a = gimple_build_assign (make_ssa_name (m_limb_type), LSHIFT_EXPR,
 			       t, n2);
-      insert_before (g);
-      t = gimple_assign_lhs (g);
+      insert_before (a);
+      t = gimple_assign_lhs (a);
       tree t2 = make_ssa_name (sizetype);
       if (bitint_big_endian)
-	g = gimple_build_assign (t2, PLUS_EXPR, idx, size_one_node);
+	a = gimple_build_assign (t2, PLUS_EXPR, idx, size_one_node);
       else
-	g = gimple_build_assign (t2, PLUS_EXPR, pmidx, size_int (-1));
-      insert_before (g);
+	a = gimple_build_assign (t2, PLUS_EXPR, pmidx, size_int (-1));
+      insert_before (a);
       t2 = handle_operand (arg, t2);
-      g = gimple_build_assign (make_ssa_name (m_limb_type), RSHIFT_EXPR,
+      a = gimple_build_assign (make_ssa_name (m_limb_type), RSHIFT_EXPR,
 			       t2, n1);
-      insert_before (g);
-      t2 = gimple_assign_lhs (g);
-      g = gimple_build_assign (make_ssa_name (m_limb_type), BIT_IOR_EXPR,
+      insert_before (a);
+      t2 = gimple_assign_lhs (a);
+      a = gimple_build_assign (make_ssa_name (m_limb_type), BIT_IOR_EXPR,
 			       t, t2);
-      insert_before (g);
-      t = gimple_assign_lhs (g);
+      insert_before (a);
+      t = gimple_assign_lhs (a);
       g = gimple_build_call (fndecl, 1, t);
       t = make_ssa_name (m_limb_type);
       gimple_call_set_lhs (g, t);
       insert_before (g);
       l = limb_access (TREE_TYPE (lhs), obj,
 		       bitint_big_endian ? pmidx : idx, true);
-      g = gimple_build_assign (l, t);
-      insert_before (g);
-      g = gimple_build_assign (idx_next, PLUS_EXPR, idx, size_int (-1));
-      insert_before (g);
+      a = gimple_build_assign (l, t);
+      insert_before (a);
+      a = gimple_build_assign (idx_next, PLUS_EXPR, idx, size_int (-1));
+      insert_before (a);
       g = gimple_build_cond (NE_EXPR, idx, size_zero_node, NULL_TREE,
 			     NULL_TREE);
       insert_before (g);
@@ -6786,8 +6808,8 @@ bitint_large_huge::lower_stmt (gimple *stmt)
 	      && (m_names == NULL
 		  || !bitmap_bit_p (m_names, SSA_NAME_VERSION (rhs1))))
 	    {
-	      gimple *g = SSA_NAME_DEF_STMT (rhs1);
-	      if (is_gimple_assign (g)
+	      gassign *g = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (rhs1));
+	      if (g
 		  && gimple_assign_rhs_code (g) == IMAGPART_EXPR)
 		{
 		  tree rhs2 = TREE_OPERAND (gimple_assign_rhs1 (g), 0);
@@ -6795,8 +6817,8 @@ bitint_large_huge::lower_stmt (gimple *stmt)
 		      && (m_names == NULL
 			  || !bitmap_bit_p (m_names, SSA_NAME_VERSION (rhs2))))
 		    {
-		      g = SSA_NAME_DEF_STMT (rhs2);
-		      int ovf = optimizable_arith_overflow (g);
+		      gimple *g2 = SSA_NAME_DEF_STMT (rhs2);
+		      int ovf = optimizable_arith_overflow (g2);
 		      if (ovf == 2)
 			/* If .{ADD,SUB,MUL}_OVERFLOW has both REALPART_EXPR
 			   and IMAGPART_EXPR uses, where the latter is cast to
@@ -6805,7 +6827,7 @@ bitint_large_huge::lower_stmt (gimple *stmt)
 			return;
 		      if (ovf == 1)
 			{
-			  lower_call (NULL_TREE, g);
+			  lower_call (NULL_TREE, g2);
 			  return;
 			}
 		    }
@@ -6958,7 +6980,7 @@ bitint_large_huge::lower_stmt (gimple *stmt)
 	 than half of largest supported normal integral type, this will not
 	 be needed.  */
       gcc_assert (TYPE_PRECISION (lhs_type) <= 2 * limb_prec);
-      gimple *g;
+      gassign *g;
       if ((BITINT_TYPE_P (lhs_type)
 	   && bitint_precision_kind (lhs_type) == bitint_prec_middle)
 	  || POINTER_TYPE_P (lhs_type))
@@ -7241,9 +7263,9 @@ build_bitint_stmt_ssa_conflicts (gimple *stmt, live_track *live,
 {
   bool muldiv_p = false;
   tree lhs = NULL_TREE;
-  if (is_gimple_assign (stmt))
+  if (gassign *stmt_a = dyn_cast<gassign *> (stmt))
     {
-      lhs = gimple_assign_lhs (stmt);
+      lhs = gimple_assign_lhs (stmt_a);
       if (TREE_CODE (lhs) == SSA_NAME)
 	{
 	  tree type = TREE_TYPE (lhs);
@@ -7266,9 +7288,9 @@ build_bitint_stmt_ssa_conflicts (gimple *stmt, live_track *live,
 		 Don't do this if lhs is not in names though, in such cases
 		 it is actually used at some point later in the basic
 		 block.  */
-	      if (gimple_assign_copy_p (stmt))
+	      if (gimple_assign_copy_p (stmt_a))
 		{
-		  tree rhs1 = gimple_assign_rhs1 (stmt);
+		  tree rhs1 = gimple_assign_rhs1 (stmt_a);
 		  if (TREE_CODE (rhs1) == SSA_NAME)
 		    clear (live, rhs1);
 		}
@@ -7831,8 +7853,8 @@ gimple_lower_bitint (void)
 	 into memory.  Such functions could have no large/huge SSA_NAMEs.  */
       if (SSA_NAME_IS_VIRTUAL_OPERAND (s))
 	{
-	  gimple *g = SSA_NAME_DEF_STMT (s);
-	  if (is_gimple_assign (g) && gimple_store_p (g))
+	  auto *g = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (s));
+	  if (g && gimple_store_p (g))
 	    {
 	      tree t = gimple_assign_rhs1 (g);
 	      if (BITINT_TYPE_P (TREE_TYPE (t))
@@ -7845,8 +7867,8 @@ gimple_lower_bitint (void)
 	 to floating point types need to be rewritten.  */
       else if (SCALAR_FLOAT_TYPE_P (type))
 	{
-	  gimple *g = SSA_NAME_DEF_STMT (s);
-	  if (is_gimple_assign (g) && gimple_assign_rhs_code (g) == FLOAT_EXPR)
+	  auto *g = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (s));
+	  if (g && gimple_assign_rhs_code (g) == FLOAT_EXPR)
 	    {
 	      tree t = gimple_assign_rhs1 (g);
 	      if (TREE_CODE (t) == INTEGER_CST
@@ -8066,33 +8088,34 @@ gimple_lower_bitint (void)
 			  rhs1 = t;
 			}
 		    }
-		  g = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs1)),
+		  gassign *a
+		    = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs1)),
 					   rhs_code == LROTATE_EXPR
 					   ? LSHIFT_EXPR : RSHIFT_EXPR,
 					   rhs1, n);
-		  gsi_insert_before (&gsi, g, GSI_SAME_STMT);
-		  gimple_set_location (g, loc);
-		  tree op1 = gimple_assign_lhs (g);
-		  g = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs1)),
+		  gsi_insert_before (&gsi, a, GSI_SAME_STMT);
+		  gimple_set_location (a, loc);
+		  tree op1 = gimple_assign_lhs (a);
+		  a = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs1)),
 					   rhs_code == LROTATE_EXPR
 					   ? RSHIFT_EXPR : LSHIFT_EXPR,
 					   rhs1, m);
-		  gsi_insert_before (&gsi, g, GSI_SAME_STMT);
-		  gimple_set_location (g, loc);
-		  tree op2 = gimple_assign_lhs (g);
+		  gsi_insert_before (&gsi, a, GSI_SAME_STMT);
+		  gimple_set_location (a, loc);
+		  tree op2 = gimple_assign_lhs (a);
 		  if (!TYPE_UNSIGNED (type))
 		    {
-		      g = gimple_build_assign (make_ssa_name (TREE_TYPE (op1)),
+		      a = gimple_build_assign (make_ssa_name (TREE_TYPE (op1)),
 					       BIT_IOR_EXPR, op1, op2);
-		      gsi_insert_before (&gsi, g, GSI_SAME_STMT);
-		      gimple_set_location (g, loc);
-		      g = gimple_build_assign (lhs, NOP_EXPR,
-					       gimple_assign_lhs (g));
+		      gsi_insert_before (&gsi, a, GSI_SAME_STMT);
+		      gimple_set_location (a, loc);
+		      a = gimple_build_assign (lhs, NOP_EXPR,
+					       gimple_assign_lhs (a));
 		    }
 		  else
-		    g = gimple_build_assign (lhs, BIT_IOR_EXPR, op1, op2);
-		  gsi_replace (&gsi, g, true);
-		  gimple_set_location (g, loc);
+		    a = gimple_build_assign (lhs, BIT_IOR_EXPR, op1, op2);
+		  gsi_replace (&gsi, a, true);
+		  gimple_set_location (a, loc);
 		}
 		break;
 	      case ABS_EXPR:
@@ -8157,11 +8180,12 @@ gimple_lower_bitint (void)
 		if (rhs_code == ABS_EXPR || rhs_code == ABSU_EXPR)
 		  {
 		    gsi = gsi_after_labels (e1->dest);
-		    g = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs1)),
+		    gassign *a
+		      = gimple_build_assign (make_ssa_name (TREE_TYPE (rhs1)),
 					     NEGATE_EXPR, rhs1);
-		    gsi_insert_before (&gsi, g, GSI_SAME_STMT);
-		    gimple_set_location (g, loc);
-		    rhs2 = gimple_assign_lhs (g);
+		    gsi_insert_before (&gsi, a, GSI_SAME_STMT);
+		    gimple_set_location (a, loc);
+		    rhs2 = gimple_assign_lhs (a);
 		    std::swap (rhs1, rhs2);
 		  }
 		gsi = gsi_for_stmt (stmt);
@@ -8283,8 +8307,8 @@ gimple_lower_bitint (void)
 	 into memory.  Such functions could have no large/huge SSA_NAMEs.  */
       else if (SSA_NAME_IS_VIRTUAL_OPERAND (s))
 	{
-	  gimple *g = SSA_NAME_DEF_STMT (s);
-	  if (is_gimple_assign (g) && gimple_store_p (g))
+	  auto *g = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (s));
+	  if (g && gimple_store_p (g))
 	    {
 	      tree t = gimple_assign_rhs1 (g);
 	      if (BITINT_TYPE_P (TREE_TYPE (t))
@@ -8297,8 +8321,8 @@ gimple_lower_bitint (void)
 	 to floating point types need to be rewritten.  */
       else if (SCALAR_FLOAT_TYPE_P (type))
 	{
-	  gimple *g = SSA_NAME_DEF_STMT (s);
-	  if (is_gimple_assign (g) && gimple_assign_rhs_code (g) == FLOAT_EXPR)
+	  auto *g = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (s));
+	  if (g && gimple_assign_rhs_code (g) == FLOAT_EXPR)
 	    {
 	      tree t = gimple_assign_rhs1 (g);
 	      if (TREE_CODE (t) == INTEGER_CST
@@ -8390,7 +8414,7 @@ gimple_lower_bitint (void)
 		      && (TREE_CODE (rhs1) != SSA_NAME
 			  || !SSA_NAME_OCCURS_IN_ABNORMAL_PHI (rhs1)))
 		    {
-		      if (is_gimple_assign (use_stmt))
+		      if (gassign *use_stmt_a = dyn_cast<gassign *> (use_stmt))
 			switch (gimple_assign_rhs_code (use_stmt))
 			  {
 			  case TRUNC_DIV_EXPR:
@@ -8424,7 +8448,7 @@ gimple_lower_bitint (void)
 			    break;
 			  case VIEW_CONVERT_EXPR:
 			    {
-			      tree lhs = gimple_assign_lhs (use_stmt);
+			      tree lhs = gimple_assign_lhs (use_stmt_a);
 			      /* Don't merge with VIEW_CONVERT_EXPRs to
 				 non-integral types.  */
 			      if (!INTEGRAL_TYPE_P (TREE_TYPE (lhs)))
@@ -8531,8 +8555,9 @@ gimple_lower_bitint (void)
 				      tree rhs2 = gimple_assign_rhs1 (g2);
 				      if (TREE_CODE (rhs2) != SSA_NAME)
 					continue;
-				      gimple *g3 = SSA_NAME_DEF_STMT (rhs2);
-				      if (!is_gimple_assign (g3))
+				      auto *g3 = dyn_cast<gassign *>
+					(SSA_NAME_DEF_STMT (rhs2));
+				      if (!g3)
 					continue;
 				      if (gimple_assign_rhs_code (g3)
 					  != IMAGPART_EXPR)
@@ -8749,8 +8774,8 @@ gimple_lower_bitint (void)
 	 into memory.  Such functions could have no large/huge SSA_NAMEs.  */
       else if (SSA_NAME_IS_VIRTUAL_OPERAND (s))
 	{
-	  gimple *g = SSA_NAME_DEF_STMT (s);
-	  if (is_gimple_assign (g) && gimple_store_p (g))
+	  gassign *g = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (s));
+	  if (g && gimple_store_p (g))
 	    {
 	      tree t = gimple_assign_rhs1 (g);
 	      if (BITINT_TYPE_P (TREE_TYPE (t))
@@ -8889,9 +8914,10 @@ gimple_lower_bitint (void)
 		  = bitint_precision_kind (TREE_TYPE (TREE_TYPE (t)));
 		kind = MAX (kind, this_kind);
 	      }
-	  if (is_gimple_assign (stmt) && gimple_store_p (stmt))
+	  gassign *assign = dyn_cast<gassign *> (stmt);
+	  if (assign && gimple_store_p (assign))
 	    {
-	      t = gimple_assign_rhs1 (stmt);
+	      t = gimple_assign_rhs1 (assign);
 	      if (BITINT_TYPE_P (TREE_TYPE (t)))
 		{
 		  bitint_prec_kind this_kind
@@ -8899,10 +8925,9 @@ gimple_lower_bitint (void)
 		  kind = MAX (kind, this_kind);
 		}
 	    }
-	  if (is_gimple_assign (stmt)
-	      && gimple_assign_rhs_code (stmt) == FLOAT_EXPR)
+	  if (assign && gimple_assign_rhs_code (assign) == FLOAT_EXPR)
 	    {
-	      t = gimple_assign_rhs1 (stmt);
+	      t = gimple_assign_rhs1 (assign);
 	      if (BITINT_TYPE_P (TREE_TYPE (t))
 		  && TREE_CODE (t) == INTEGER_CST)
 		{

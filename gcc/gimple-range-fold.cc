@@ -583,10 +583,10 @@ adjust_imagpart_expr (vrange &res, const gimple *stmt)
 	}
       return;
     }
-  if (is_gimple_assign (def_stmt)
-      && gimple_assign_rhs_code (def_stmt) == COMPLEX_CST)
+  gassign *assign = dyn_cast<gassign *> (def_stmt);
+  if (assign && gimple_assign_rhs_code (assign) == COMPLEX_CST)
     {
-      tree cst = gimple_assign_rhs1 (def_stmt);
+      tree cst = gimple_assign_rhs1 (assign);
       if (TREE_CODE (cst) == COMPLEX_CST
 	  && TREE_CODE (TREE_TYPE (TREE_TYPE (cst))) == INTEGER_TYPE)
 	{
@@ -607,12 +607,11 @@ adjust_realpart_expr (vrange &res, const gimple *stmt)
   if (TREE_CODE (name) != SSA_NAME)
     return;
 
-  gimple *def_stmt = SSA_NAME_DEF_STMT (name);
-  if (!SSA_NAME_DEF_STMT (name))
+  auto *def_stmt = safe_dyn_cast<gassign *> (SSA_NAME_DEF_STMT (name));
+  if (!def_stmt)
     return;
 
-  if (is_gimple_assign (def_stmt)
-      && gimple_assign_rhs_code (def_stmt) == COMPLEX_CST)
+  if (gimple_assign_rhs_code (def_stmt) == COMPLEX_CST)
     {
       tree cst = gimple_assign_rhs1 (def_stmt);
       if (TREE_CODE (cst) == COMPLEX_CST
@@ -687,8 +686,9 @@ fold_using_range::fold_stmt (vrange &r, gimple *s, fur_source &src, tree name)
     name = gimple_get_lhs (s);
 
   // Process addresses and loads from static constructors.
-  if (gimple_code (s) == GIMPLE_ASSIGN && range_from_readonly_var (r, s, src))
-    return true;
+  if (auto a = dyn_cast<gassign *> (s))
+    if (range_from_readonly_var (r, a, src))
+      return true;
 
   // Save the current range query and restore it before returning.
   // If the specified query is different, make it the current one.
@@ -699,9 +699,9 @@ fold_using_range::fold_stmt (vrange &r, gimple *s, fur_source &src, tree name)
   range_query *saved_query = set_range_query (cfun, src.query ());
 
   gimple_range_op_handler handler (s);
-  if (gimple_code (s) == GIMPLE_ASSIGN
-      && gimple_assign_rhs_code (s) == ADDR_EXPR)
-    res = range_of_address (as_a <prange> (r), s, src);
+  gassign *assign = dyn_cast<gassign *> (s);
+  if (assign && gimple_assign_rhs_code (assign) == ADDR_EXPR)
+    res = range_of_address (as_a <prange> (r), assign, src);
   else if (handler)
     res = range_of_range_op (r, handler, src);
   else if (is_a<gphi *>(s))
@@ -761,10 +761,11 @@ fold_using_range::fold_stmt (vrange &r, gimple *s, fur_source &src, tree name)
     {
       prange &p = as_a <prange> (r);
       // Check to see if points_to should be set.
-      if (p.addr_unknown_p () && name && gimple_code (s) == GIMPLE_ASSIGN)
+      auto assign = dyn_cast<gassign *> (s);
+      if (p.addr_unknown_p () && name && assign)
 	{
-	  tree rhs = gimple_assign_rhs1 (s);
-	  tree_code code = gimple_assign_rhs_code (s);
+	  tree rhs = gimple_assign_rhs1 (assign);
+	  tree_code code = gimple_assign_rhs_code (assign);
 	  // If code is SSA_NAME, any points to would already be copied.
 	  if (code != SSA_NAME
 	      && get_gimple_rhs_class (code) == GIMPLE_SINGLE_RHS
@@ -909,9 +910,8 @@ fold_using_range::range_of_range_op (vrange &r,
 // If a range cannot be calculated, set it to VARYING and return true.
 
 bool
-fold_using_range::range_of_address (prange &r, gimple *stmt, fur_source &src)
+fold_using_range::range_of_address (prange &r, gassign *stmt, fur_source &src)
 {
-  gcc_checking_assert (gimple_code (stmt) == GIMPLE_ASSIGN);
   gcc_checking_assert (gimple_assign_rhs_code (stmt) == ADDR_EXPR);
 
   tree expr = gimple_assign_rhs1 (stmt);
@@ -1366,10 +1366,9 @@ ctor_ref_range::accumulate_range_from_missing_constructor_elt ()
 // false and leave R untouched.
 
 bool
-fold_using_range::range_from_readonly_var (vrange &r, gimple *stmt,
+fold_using_range::range_from_readonly_var (vrange &r, gassign *stmt,
 					   fur_source &src)
 {
-  gcc_checking_assert (gimple_code (stmt) == GIMPLE_ASSIGN);
   tree type = TREE_TYPE (gimple_assign_lhs (stmt));
   if (!irange::supports_p (type)
       && !prange::supports_p (type)

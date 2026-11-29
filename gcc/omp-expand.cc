@@ -1403,15 +1403,13 @@ expand_omp_taskreg (struct omp_region *region)
 	    = single_succ_p (entry_bb) ? single_succ (entry_bb)
 				       : FALLTHRU_EDGE (entry_bb)->dest;
 	  tree arg;
-	  gimple *parcopy_stmt = NULL;
+	  gassign *parcopy_stmt = NULL;
 
 	  for (gsi = gsi_start_bb (entry_succ_bb); ; gsi_next (&gsi))
 	    {
-	      gimple *stmt;
-
 	      gcc_assert (!gsi_end_p (gsi));
-	      stmt = gsi_stmt (gsi);
-	      if (gimple_code (stmt) != GIMPLE_ASSIGN)
+	      gassign *stmt = dyn_cast<gassign *> (gsi_stmt (gsi));
+	      if (!stmt)
 		continue;
 
 	      if (gimple_num_ops (stmt) == 2)
@@ -9327,21 +9325,21 @@ expand_omp_atomic_cas (basic_block load_bb, tree addr,
     return false;
   if (!operand_equal_p (gimple_assign_lhs (condexpr_stmt), stored_val, 0))
     return false;
-  gimple *cond_stmt = NULL;
-  gimple *vce_stmt = NULL;
+  gassign *cond_stmt = NULL;
+  gassign *vce_stmt = NULL;
   gsi_prev_nondebug (&gsi);
   if (!gsi_end_p (gsi))
     {
-      cond_stmt = gsi_stmt (gsi);
-      if (!is_gimple_assign (cond_stmt))
+      cond_stmt = dyn_cast<gassign *> (gsi_stmt (gsi));
+      if (!cond_stmt)
 	return false;
       if (gimple_assign_rhs_code (cond_stmt) == EQ_EXPR)
 	{
 	  gsi_prev_nondebug (&gsi);
 	  if (!gsi_end_p (gsi))
 	    {
-	      vce_stmt = gsi_stmt (gsi);
-	      if (!is_gimple_assign (vce_stmt)
+	      vce_stmt = dyn_cast<gassign *> (gsi_stmt (gsi));
+	      if (!vce_stmt
 		  || gimple_assign_rhs_code (vce_stmt) != VIEW_CONVERT_EXPR)
 		return false;
 	    }
@@ -9492,14 +9490,17 @@ expand_omp_atomic_cas (basic_block load_bb, tree addr,
 
       if (need_new)
 	{
-	  g = gimple_build_assign (create_tmp_reg (itype), COND_EXPR,
-				   cond_stmt
-				   ? cond : build2 (NE_EXPR, boolean_type_node,
-						    im, build_zero_cst (itype)),
-				   d, re);
-	  gimple_set_location (g, loc);
-	  gsi_insert_before (&gsi, g, GSI_SAME_STMT);
-	  re = gimple_assign_lhs (g);
+	  gassign *a = gimple_build_assign (create_tmp_reg (itype), COND_EXPR,
+					    cond_stmt
+					    ? cond
+					    : build2 (NE_EXPR,
+						      boolean_type_node,
+						      im,
+						      build_zero_cst (itype)),
+					    d, re);
+	  gimple_set_location (a, loc);
+	  gsi_insert_before (&gsi, a, GSI_SAME_STMT);
+	  re = gimple_assign_lhs (a);
 	}
 
       if (need_old || need_new)
@@ -10216,14 +10217,14 @@ expand_omp_target (struct omp_region *region)
 	  basic_block entry_succ_bb = single_succ (entry_bb);
 	  gimple_stmt_iterator gsi;
 	  tree arg;
-	  gimple *tgtcopy_stmt = NULL;
+	  gassign *tgtcopy_stmt = NULL;
 	  tree sender = TREE_VEC_ELT (data_arg, 0);
 
 	  for (gsi = gsi_start_bb (entry_succ_bb); ; gsi_next (&gsi))
 	    {
 	      gcc_assert (!gsi_end_p (gsi));
-	      stmt = gsi_stmt (gsi);
-	      if (gimple_code (stmt) != GIMPLE_ASSIGN)
+	      gassign *stmt = dyn_cast<gassign *> (gsi_stmt (gsi));
+	      if (!stmt)
 		continue;
 
 	      if (gimple_num_ops (stmt) == 2)
@@ -10636,7 +10637,7 @@ expand_omp_target (struct omp_region *region)
       if (need_device_adjustment)
 	{
 	  tree tmp_var = create_tmp_var (TREE_TYPE (device));
-	  stmt = gimple_build_assign (tmp_var, device);
+	  gassign *stmt = gimple_build_assign (tmp_var, device);
 	  gsi_insert_before (&gsi, stmt, GSI_SAME_STMT);
 	  adj_gsi = gsi_for_stmt (stmt);
 	  device = tmp_var;

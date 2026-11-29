@@ -473,13 +473,13 @@ find_or_create_vtbl_map_node (tree base_class_type)
 static bool
 is_vtable_assignment_stmt (gimple *stmt)
 {
-
-  if (gimple_code (stmt) != GIMPLE_ASSIGN)
+  auto assign = dyn_cast<gassign *> (stmt);
+  if (!assign)
     return false;
   else
     {
-      tree lhs = gimple_assign_lhs (stmt);
-      tree rhs = gimple_assign_rhs1 (stmt);
+      tree lhs = gimple_assign_lhs (assign);
+      tree rhs = gimple_assign_rhs1 (assign);
 
       if (TREE_CODE (lhs) != SSA_NAME)
         return false;
@@ -591,9 +591,9 @@ var_is_used_for_virtual_call_p (tree lhs, int *mem_ref_depth,
 	                                             mem_ref_depth,
 						     recursion_depth);
         }
-      else if (is_gimple_assign (stmt2))
+      else if (auto assign = dyn_cast<gassign *> (stmt2))
         {
-	  tree rhs = gimple_assign_rhs1 (stmt2);
+	  tree rhs = gimple_assign_rhs1 (assign);
 	  if (TREE_CODE (rhs) == ADDR_EXPR
 	      || TREE_CODE (rhs) == MEM_REF)
 	    *mem_ref_depth = *mem_ref_depth + 1;

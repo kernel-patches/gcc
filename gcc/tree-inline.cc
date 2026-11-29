@@ -5345,8 +5345,8 @@ expand_call_inline (basic_block bb, gimple *stmt, copy_body_data *id,
 	{
 	  /* If both lhs and use_retvar aren't gimple regs, yet have
 	     gimple reg type, copy through a temporary SSA_NAME.  */
-	  gimple *g = gimple_build_assign (make_ssa_name (TREE_TYPE (lhs)),
-					   use_retvar);
+	  gassign *g = gimple_build_assign (make_ssa_name (TREE_TYPE (lhs)),
+					    use_retvar);
 	  gimple_set_location (g, gimple_location (old_stmt));
 	  gsi_insert_before (&stmt_gsi, g, GSI_SAME_STMT);
 	  use_retvar = gimple_assign_lhs (g);
@@ -5430,11 +5430,11 @@ expand_call_inline (basic_block bb, gimple *stmt, copy_body_data *id,
   /* If the value of the new expression is ignored, that's OK.  We
      don't warn about this for CALL_EXPRs, so we shouldn't warn about
      the equivalent inlined version either.  */
-  if (is_gimple_assign (stmt))
+  if (auto assign = dyn_cast<gassign *> (stmt))
     {
-      gcc_assert (gimple_assign_single_p (stmt)
-		  || CONVERT_EXPR_CODE_P (gimple_assign_rhs_code (stmt)));
-      TREE_USED (gimple_assign_rhs1 (stmt)) = 1;
+      gcc_assert (gimple_assign_single_p (assign)
+		  || CONVERT_EXPR_CODE_P (gimple_assign_rhs_code (assign)));
+      TREE_USED (gimple_assign_rhs1 (assign)) = 1;
     }
 
   id->add_clobbers_to_eh_landing_pads = 0;

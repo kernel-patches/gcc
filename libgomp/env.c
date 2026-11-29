@@ -52,6 +52,7 @@
 # endif
 #endif
 #include <errno.h>
+#include <assert.h>
 #include "thread-stacksize.h"
 
 #ifndef HAVE_STRTOULL
@@ -495,7 +496,7 @@ parse_bind_var (const char *env, const char *val, void *const params[])
   int i;
   static struct proc_bind_kinds
   {
-    const char name[7];
+    const char name[8];
     const char len;
     omp_proc_bind_t kind;
   } kinds[] =
@@ -1492,6 +1493,7 @@ parse_allocator (const char *env, const char *val, void *const params[])
     {
       if (ntraits)
 	{
+	  assert (memspace);
 	  *ret = omp_init_allocator (*ret, ntraits, traits);
 	  if (*ret == omp_null_allocator)
 	    {
