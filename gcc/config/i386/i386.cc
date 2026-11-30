@@ -2280,9 +2280,11 @@ merge_classes (enum x86_64_reg_class class1, enum x86_64_reg_class class2)
 
 enum psabi_change
 {
-  PSABI_FLEXIBLE_ARRAY_STRUCT = 1 << 0,
-  PSABI_ZERO_WIDTH_BITFIELD = 1 << 1,
-  PSABI_UNALIGNED_MEMBER = 1 << 2
+  PSABI_LONG_DOUBLE_UNION = 1 << 0,
+  PSABI_COMPLEX_FLOAT_MEMBER = 1 << 1,
+  PSABI_FLEXIBLE_ARRAY_STRUCT = 1 << 2,
+  PSABI_ZERO_WIDTH_BITFIELD = 1 << 3,
+  PSABI_UNALIGNED_MEMBER = 1 << 4
 };
 
 /* State of the classification, shared by all recursive calls.  */
@@ -2347,6 +2349,15 @@ misaligned_member_p (tree type, HOST_WIDE_INT bit_pos)
   type = TYPE_MAIN_VARIANT (strip_array_types (type));
   return ((AGGREGATE_TYPE_P (type) || BITINT_TYPE_P (type))
 	  && bit_pos % TYPE_ALIGN (type) != 0);
+}
+
+/* Return true if BIT_OFFSET is at the start of an eightbyte, the 64-bit
+   unit that the x86-64 psABI classifies as a whole.  */
+
+static bool
+x86_64_eightbyte_aligned_p (int bit_offset)
+{
+  return bit_offset % 64 == 0;
 }
 
 /* Classify the argument of type TYPE and mode MODE.
@@ -2539,13 +2550,24 @@ classify_argument (machine_mode mode, const_tree type,
 		/* The partial classes are now full classes, unless the
 		   whole array (BYTES, not just one element) is a single
 		   scalar of that size.  */
-		if (subclasses[0] == X86_64_SSESF_CLASS && bytes != 4)
-		  subclasses[0] = X86_64_SSE_CLASS;
-		if (subclasses[0] == X86_64_SSEHF_CLASS && bytes != 2)
-		  subclasses[0] = X86_64_SSE_CLASS;
-		if (subclasses[0] == X86_64_INTEGERSI_CLASS
-		    && !(bit_offset % 64 == 0 && bytes == 4))
-		  subclasses[0] = X86_64_INTEGER_CLASS;
+		switch (subclasses[0])
+		  {
+		  case X86_64_SSESF_CLASS:
+		    if (bytes != GET_MODE_SIZE (SFmode))
+		      subclasses[0] = X86_64_SSE_CLASS;
+		    break;
+		  case X86_64_SSEHF_CLASS:
+		    if (bytes != GET_MODE_SIZE (HFmode))
+		      subclasses[0] = X86_64_SSE_CLASS;
+		    break;
+		  case X86_64_INTEGERSI_CLASS:
+		    if (bytes != GET_MODE_SIZE (SImode)
+			|| !x86_64_eightbyte_aligned_p (bit_offset))
+		      subclasses[0] = X86_64_INTEGER_CLASS;
+		    break;
+		  default:
+		    break;
+		  }
 
 		/* Bit position of element K relative to the first
 		   eightbyte of the array, keeping only the misalignmen
@@ -2648,20 +2670,16 @@ classify_argument (machine_mode mode, const_tree type,
 	  /* If X86_64_X87UP_CLASS isn't preceded by X86_64_X87_CLASS,
 	     everything should be passed in memory.  */
 	  if (classes[i] == X86_64_X87UP_CLASS
-	      && (classes[i - 1] != X86_64_X87_CLASS))
+	      && (i == 0 || classes[i - 1] != X86_64_X87_CLASS))
 	    {
-	      static bool warned;
-
 	      /* The first one should never be X86_64_X87UP_CLASS.  */
 	      gcc_assert (i != 0);
-	      if (!warned && warn_psabi)
-		{
-		  warned = true;
-		  inform (input_location,
-			  "the ABI of passing union with %<long double%>"
-			  " has changed in GCC 4.4");
-		}
-	      return 0;
+
+	      if (psabi_new_behavior_p (state, PSABI_LONG_DOUBLE_UNION))
+		return 0;
+
+	      /* GCC before 4.4 changed the class to X86_64_SSE_CLASS.  */
+	      classes[i] = X86_64_SSE_CLASS;
 	    }
 	}
       return words;
@@ -2749,13 +2767,13 @@ classify_argument (machine_mode mode, const_tree type,
       return 0;
     case E_HFmode:
     case E_BFmode:
-      if (!(bit_offset % 64))
+      if (x86_64_eightbyte_aligned_p (bit_offset))
 	classes[0] = X86_64_SSEHF_CLASS;
       else
 	classes[0] = X86_64_SSE_CLASS;
       return 1;
     case E_SFmode:
-      if (!(bit_offset % 64))
+      if (x86_64_eightbyte_aligned_p (bit_offset))
 	classes[0] = X86_64_SSESF_CLASS;
       else
 	classes[0] = X86_64_SSE_CLASS;
@@ -2774,7 +2792,7 @@ classify_argument (machine_mode mode, const_tree type,
     case E_HCmode:
     case E_BCmode:
       classes[0] = X86_64_SSE_CLASS;
-      if (!(bit_offset % 64))
+      if (x86_64_eightbyte_aligned_p (bit_offset))
 	return 1;
       else
 	{
@@ -2783,22 +2801,13 @@ classify_argument (machine_mode mode, const_tree type,
 	}
     case E_SCmode:
       classes[0] = X86_64_SSE_CLASS;
-      if (!(bit_offset % 64))
+      /* GCC before 4.4 always used a single class.  */
+      if (x86_64_eightbyte_aligned_p (bit_offset)
+	  || !psabi_new_behavior_p (state, PSABI_COMPLEX_FLOAT_MEMBER))
 	return 1;
-      else
-	{
-	  static bool warned;
 
-	  if (!warned && warn_psabi)
-	    {
-	      warned = true;
-	      inform (input_location,
-		      "the ABI of passing structure with %<complex float%>"
-		      " member has changed in GCC 4.4");
-	    }
-	  classes[1] = X86_64_SSESF_CLASS;
-	  return 2;
-	}
+      classes[1] = X86_64_SSESF_CLASS;
+      return 2;
     case E_DCmode:
       classes[0] = X86_64_SSEDF_CLASS;
       classes[1] = X86_64_SSEDF_CLASS;
@@ -2889,6 +2898,18 @@ inform_psabi_change (unsigned int change)
 {
   switch (change)
     {
+    case PSABI_LONG_DOUBLE_UNION:
+      inform (input_location,
+	      "the ABI of passing union with %<long double%>"
+	      " has changed in GCC 4.4");
+      break;
+
+    case PSABI_COMPLEX_FLOAT_MEMBER:
+      inform (input_location,
+	      "the ABI of passing structure with %<complex float%>"
+	      " member has changed in GCC 4.4");
+      break;
+
     case PSABI_FLEXIBLE_ARRAY_STRUCT:
       inform (input_location,
 	      "the ABI of passing struct with a flexible array member"
@@ -2914,6 +2935,26 @@ inform_psabi_change (unsigned int change)
 
     default:
       gcc_unreachable ();
+    }
+}
+
+/* Return the class that is passed in the same kind of register as the
+   partial class CLASS_.  The partial classes tell only how much of an
+   eightbyte is used.  */
+
+static enum x86_64_reg_class
+psabi_full_class (enum x86_64_reg_class class_)
+{
+  switch (class_)
+    {
+    case X86_64_INTEGERSI_CLASS:
+      return X86_64_INTEGER_CLASS;
+    case X86_64_SSEHF_CLASS:
+    case X86_64_SSESF_CLASS:
+    case X86_64_SSEDF_CLASS:
+      return X86_64_SSE_CLASS;
+    default:
+      return class_;
     }
 }
 
@@ -2964,7 +3005,8 @@ classify_argument (machine_mode mode, const_tree type,
 	   (mode, type, alt_classes, bit_offset, alt_state) != n);
 
       for (int i = 0; !differs && i < n; i++)
-	differs = classes[i] != alt_classes[i];
+	differs = (psabi_full_class (classes[i])
+		   != psabi_full_class (alt_classes[i]));
 
       if (differs)
 	{
@@ -3171,7 +3213,7 @@ construct_container (machine_mode mode, machine_mode orig_mode,
 	  /* Use TImode for BLKmode values in 2 integer registers.  */
 	  exp[0] = gen_rtx_EXPR_LIST (VOIDmode,
 				      gen_rtx_REG (TImode, intreg[0]),
-				      GEN_INT (0));
+				      const0_rtx);
 	  ret = gen_rtx_PARALLEL (mode, rtvec_alloc (1));
 	  XVECEXP (ret, 0, 0) = exp[0];
 	  return ret;
@@ -4464,7 +4506,7 @@ function_value_32 (machine_mode orig_mode, machine_mode mode,
 	= gen_rtx_EXPR_LIST (VOIDmode,
 			     gen_rtx_REG (SImode,
 					  TARGET_SSE2 ? FIRST_SSE_REG : AX_REG),
-			     GEN_INT (0));
+			     const0_rtx);
       return ret;
     }
 
@@ -11429,7 +11471,7 @@ ix86_expand_split_stack_prologue (void)
 				pop, false);
   add_function_usage_to (call_insn, call_fusage);
   if (!TARGET_64BIT)
-    add_reg_note (call_insn, REG_ARGS_SIZE, GEN_INT (0));
+    add_reg_note (call_insn, REG_ARGS_SIZE, const0_rtx);
   /* Indicate that this function can't jump to non-local gotos.  */
   make_reg_eh_region_note_nothrow_nononlocal (call_insn);
 

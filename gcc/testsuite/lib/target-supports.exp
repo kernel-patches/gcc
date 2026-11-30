@@ -2441,6 +2441,22 @@ proc check_effective_target_riscv_zbkc { } {
     }]
 }
 
+# Return 1 if the target enables Zicboz and Zic64b and can execute cbo.zero.
+
+proc check_effective_target_riscv_zicboz_64b_ok { } {
+    return [check_runtime riscv_zicboz_64b_ok {
+	#if !defined (__riscv_zicboz) || !defined (__riscv_zic64b)
+	#error Zicboz and Zic64b are required
+	#endif
+	static char block[64] __attribute__ ((aligned (64)));
+	int main (void)
+	{
+	  __asm__ volatile ("cbo.zero 0(%0)" : : "r" (block) : "memory");
+	  return 0;
+	}
+    }]
+}
+
 # Return 1 if the target arch supports the XXTVarith extension, 0 otherwise.
 # Cache the result.
 
@@ -4855,6 +4871,19 @@ proc check_effective_target_scalar_all_fma { } {
     return 0
 }
 
+# Return 1 if the compiler accepts the BPF __arena address space.  It does
+# only if configure found an assembler that can assemble addr_space_cast,
+# so like tls this decides even dg-do compile tests.
+
+proc check_effective_target_bpf_arena { } {
+    if { ![istarget bpf-*-*] } {
+	return 0
+    }
+    return [check_no_compiler_messages bpf_arena assembly {
+	int __arena *p;
+    }]
+}
+
 # Return 1 if the target supports compiling fixed-point,
 # 0 otherwise.
 
@@ -7185,6 +7214,24 @@ proc check_effective_target_aarch64_sve2_hw { } {
 	main (void)
 	{
 	  asm volatile ("addp z0.b, p0/m, z0.b, z1.b");
+	  return 0;
+	}
+    }]
+}
+
+# Return true if this is an AArch64 target that can run SVE2 bit permute
+# instructions.
+
+proc check_effective_target_aarch64_sve2_bitperm_hw { } {
+    if { ![istarget aarch64*-*-*] } {
+	return 0
+    }
+    return [check_runtime aarch64_sve2_bitperm_hw_available {
+	#pragma GCC target "+sve2-bitperm"
+	int
+	main (void)
+	{
+	  asm volatile ("bext z0.b, z1.b, z2.b");
 	  return 0;
 	}
     }]

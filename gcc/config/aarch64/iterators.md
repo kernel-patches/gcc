@@ -560,6 +560,9 @@
 ;; All fully-packed SVE integer vector modes.
 (define_mode_iterator SVE_FULL_I [VNx16QI VNx8HI VNx4SI VNx2DI])
 
+;; SVE_FULL_I plus the scalar modes that fit in an element.
+(define_mode_iterator SVE_FULL_I_SCALAR [SVE_FULL_I SI DI])
+
 ;; All fully-packed SVE integer and Advanced SIMD integer modes.
 (define_mode_iterator SVE_ASIMD_FULL_I [SVE_FULL_I VDQ_I])
 
@@ -3056,6 +3059,11 @@
 ;; ...and again in lower case.
 (define_mode_attr vec_pop_mode [(QI "v8qi") (HI "v4hi")
 				(SI "v2si") (DI "v1di")])
+
+;; Number of selectable groups in dot-product lane operands.
+(define_mode_attr dot_lane_count [(V8QI "2") (V16QI "4")
+                                 (V4HF "2") (V8HF "4")
+                                 (V4BF "2") (V8BF "4")])
 
 ;; On AArch64 the By element instruction doesn't have a 2S variant.
 ;; However because the instruction always selects a pair of values

@@ -189,10 +189,7 @@
 	    (parallel [(match_operand:SI 2 "immediate_operand" "i")])
           )))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    return "dup\\t%0.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "dup\\t%0.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_dup<q>")]
 )
 
@@ -204,10 +201,7 @@
 	    (parallel [(match_operand:SI 2 "immediate_operand" "i")])
           )))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<VSWAP_WIDTH>mode, INTVAL (operands[2]));
-    return "dup\\t%0.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "dup\\t%0.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_dup<q>")]
 )
 
@@ -636,10 +630,7 @@
 				 FCMLA)
 		   (match_operand:V4HF 1 "register_operand" "0")))]
   "TARGET_COMPLEX"
-{
-  operands[4] = aarch64_endian_lane_rtx (V4HFmode, INTVAL (operands[4]));
-  return "fcmla\t%0.4h, %2.4h, %3.h[%4], #<rot>";
-}
+  "fcmla\t%0.4h, %2.4h, %3.h[%[ENDIAN_LANE4:4]], #<rot>"
   [(set_attr "type" "neon_fcmla")]
 )
 
@@ -756,10 +747,7 @@
 		      DOTPROD)
 	  (match_operand:VS 1 "register_operand" "0")))]
   "TARGET_DOTPROD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (V8QImode, INTVAL (operands[4]));
-    return "<sur>dot\\t%0.<Vtype>, %2.<Vdottype>, %3.4b[%4]";
-  }
+  "<sur>dot\\t%0.<Vtype>, %2.<Vdottype>, %3.4b[%[ENDIAN_LANE8:4]]"
   [(set_attr "type" "neon_dot<q>")]
 )
 
@@ -772,10 +760,7 @@
 		      DOTPROD)
 	  (match_operand:VS 1 "register_operand" "0")))]
   "TARGET_DOTPROD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (V16QImode, INTVAL (operands[4]));
-    return "<sur>dot\\t%0.<Vtype>, %2.<Vdottype>, %3.4b[%4]";
-  }
+  "<sur>dot\\t%0.<Vtype>, %2.<Vdottype>, %3.4b[%[ENDIAN_LANE16:4]]"
   [(set_attr "type" "neon_dot<q>")]
 )
 
@@ -790,12 +775,7 @@
 	  DOTPROD_I8MM)
 	  (match_operand:VS 1 "register_operand" "0")))]
   "TARGET_I8MM"
-  {
-    int nunits = GET_MODE_NUNITS (<VB:MODE>mode).to_constant ();
-    int lane = INTVAL (operands[4]);
-    operands[4] = gen_int_mode (ENDIAN_LANE_N (nunits / 4, lane), SImode);
-    return "<DOTPROD_I8MM:sur>dot\\t%0.<VS:Vtype>, %2.<VS:Vdottype>, %3.4b[%4]";
-  }
+  "<DOTPROD_I8MM:sur>dot\\t%0.<VS:Vtype>, %2.<VS:Vdottype>, %3.4b[%[ENDIAN_LANE<VB:dot_lane_count>:4]]"
   [(set_attr "type" "neon_dot<VS:q>")]
 )
 
@@ -822,12 +802,7 @@
 	    UNSPEC_FDOT)
 	  (match_operand:VDQSF 1 "register_operand" "0")))]
   "TARGET_F16F32DOT"
-{
-  int nunits = GET_MODE_NUNITS (<VF:MODE>mode).to_constant ();
-  int lane = INTVAL (operands[4]);
-  operands[4] = gen_int_mode (ENDIAN_LANE_N (nunits / 2, lane), SImode);
-  return "fdot\t%0.<VDQSF:Vtype>, %2.<VDQSF:Vbfdottype>, %3.2h[%4]";
-}
+  "fdot\t%0.<VDQSF:Vtype>, %2.<VDQSF:Vbfdottype>, %3.2h[%[ENDIAN_LANE<VF:dot_lane_count>:4]]"
   [(set_attr "type" "neon_dot<VDQSF:q>")]
 )
 
@@ -876,10 +851,7 @@
 	     (parallel [(match_operand:SI 3 "immediate_operand" "i")])))
 	 (match_operand:VMULD 1 "register_operand" "w")))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[3]));
-    return "<f>mul\\t%0.<Vtype>, %1.<Vtype>, %2.<Vetype>[%3]";
-  }
+  "<f>mul\\t%0.<Vtype>, %1.<Vtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon<fp>_mul_<stype>_scalar<q>")]
 )
 
@@ -892,10 +864,7 @@
 	    (parallel [(match_operand:SI 3 "immediate_operand")])))
       (match_operand:VMUL 1 "register_operand" "w")))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[3]));
-    return "<f>mul\\t%0.<Vtype>, %1.<Vtype>, %2.<Vetype>[%3]";
-  }
+  "<f>mul\\t%0.<Vtype>, %1.<Vtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon<fp>_mul_<stype>_scalar<q>")]
 )
 
@@ -953,10 +922,7 @@
 	 (parallel [(match_operand:SI 2 "immediate_operand")]))
        (match_operand:DF 3 "register_operand" "w")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (V2DFmode, INTVAL (operands[2]));
-    return "fmul\\t%0.2d, %3.2d, %1.d[%2]";
-  }
+  "fmul\\t%0.2d, %3.2d, %1.d[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mul_d_scalar_q")]
 )
 
@@ -1407,29 +1373,18 @@
 )
 
 (define_insn "@aarch64_simd_vec_set<mode>"
-  [(set (match_operand:VALL_F16 0 "register_operand" "=w,w,w")
+  [(set (match_operand:VALL_F16 0 "register_operand")
 	(vec_merge:VALL_F16
 	    (vec_duplicate:VALL_F16
-		(match_operand:<VEL> 1 "aarch64_simd_nonimmediate_operand" "w,?r,Utv"))
-	    (match_operand:VALL_F16 3 "register_operand" "0,0,0")
-	    (match_operand:SI 2 "immediate_operand" "i,i,i")))]
+		(match_operand:<VEL> 1 "aarch64_simd_nonimmediate_operand"))
+	    (match_operand:VALL_F16 3 "register_operand")
+	    (match_operand:SI 2 "immediate_operand")))]
   "TARGET_SIMD && exact_log2 (INTVAL (operands[2])) >= 0"
-  {
-   int elt = ENDIAN_LANE_N (<nunits>, exact_log2 (INTVAL (operands[2])));
-   operands[2] = GEN_INT ((HOST_WIDE_INT) 1 << elt);
-   switch (which_alternative)
-     {
-     case 0:
-	return "ins\\t%0.<Vetype>[%p2], %1.<Vetype>[0]";
-     case 1:
-	return "ins\\t%0.<Vetype>[%p2], %<vwcore>1";
-     case 2:
-        return "ld1\\t{%0.<Vetype>}[%p2], %1";
-     default:
-	gcc_unreachable ();
-     }
+  {@ [ cons: =0 , 1   , 3 , 2 ; attrs: type            ]
+     [ w        , w   , 0 , i ; neon_ins<q>            ] ins\t%0.<Vetype>[%[ENDIAN_LANE_MASK:0,2]], %1.<Vetype>[0]
+     [ w        , ?r  , 0 , i ; neon_from_gp<q>        ] ins\t%0.<Vetype>[%[ENDIAN_LANE_MASK:0,2]], %<vwcore>1
+     [ w        , Utv , 0 , i ; neon_load1_one_lane<q> ] ld1\t{%0.<Vetype>}[%[ENDIAN_LANE_MASK:0,2]], %1
   }
-  [(set_attr "type" "neon_ins<q>, neon_from_gp<q>, neon_load1_one_lane<q>")]
 )
 
 (define_insn "@aarch64_simd_vec_set<mode>"
@@ -1516,13 +1471,7 @@
 	    (match_operand:VALL_F16 1 "register_operand" "0")
 	    (match_operand:SI 2 "immediate_operand" "i")))]
   "TARGET_SIMD && exact_log2 (INTVAL (operands[2])) >= 0"
-  {
-    int elt = ENDIAN_LANE_N (<nunits>, exact_log2 (INTVAL (operands[2])));
-    operands[2] = GEN_INT (HOST_WIDE_INT_1 << elt);
-    operands[4] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[4]));
-
-    return "ins\t%0.<Vetype>[%p2], %3.<Vetype>[%4]";
-  }
+  "ins\t%0.<Vetype>[%[ENDIAN_LANE_MASK:0,2]], %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_ins<q>")]
 )
 
@@ -1537,14 +1486,7 @@
 	    (match_operand:VALL_F16_NO_V2Q 1 "register_operand" "0")
 	    (match_operand:SI 2 "immediate_operand" "i")))]
   "TARGET_SIMD && exact_log2 (INTVAL (operands[2])) >= 0"
-  {
-    int elt = ENDIAN_LANE_N (<nunits>, exact_log2 (INTVAL (operands[2])));
-    operands[2] = GEN_INT (HOST_WIDE_INT_1 << elt);
-    operands[4] = aarch64_endian_lane_rtx (<VSWAP_WIDTH>mode,
-					   INTVAL (operands[4]));
-
-    return "ins\t%0.<Vetype>[%p2], %3.<Vetype>[%4]";
-  }
+  "ins\t%0.<Vetype>[%[ENDIAN_LANE_MASK:0,2]], %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_ins<q>")]
 )
 
@@ -1939,10 +1881,7 @@
 	   (match_operand:VDQHS 3 "register_operand" "w"))
 	 (match_operand:VDQHS 4 "register_operand" "0")))]
  "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    return "mla\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "mla\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar<q>")]
 )
 
@@ -1957,10 +1896,7 @@
 	   (match_operand:VDQHS 3 "register_operand" "w"))
 	 (match_operand:VDQHS 4 "register_operand" "0")))]
  "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<VSWAP_WIDTH>mode, INTVAL (operands[2]));
-    return "mla\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "mla\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar<q>")]
 )
 
@@ -2013,10 +1949,7 @@
 		  (parallel [(match_operand:SI 2 "immediate_operand")])))
 	   (match_operand:VDQHS 3 "register_operand" "w"))))]
  "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    return "mls\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "mls\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar<q>")]
 )
 
@@ -2031,10 +1964,7 @@
 		  (parallel [(match_operand:SI 2 "immediate_operand")])))
 	   (match_operand:VDQHS 3 "register_operand" "w"))))]
  "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<VSWAP_WIDTH>mode, INTVAL (operands[2]));
-    return "mls\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "mls\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar<q>")]
 )
 
@@ -2593,10 +2523,7 @@
 		(match_operand:VDQHS 2 "register_operand" "<vwx>")
 		(parallel [(match_operand:SI 3 "immediate_operand" "i")]))))))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[3]));
-    return "<su>mull\\t%0.<Vwtype>, %1.<Vcondtype>, %2.<Vetype>[%3]";
-  }
+  "<su>mull\\t%0.<Vwtype>, %1.<Vcondtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_mul_<Vetype>_scalar_long")]
 )
 
@@ -2613,10 +2540,7 @@
 		(match_operand:<VCOND> 3 "register_operand" "<vwx>")
 		(parallel [(match_operand:SI 4 "immediate_operand" "i")]))))))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[4]));
-    return "<su>mull2\\t%0.<Vwtype>, %1.<Vtype>, %3.<Vetype>[%4]";
-  }
+  "<su>mull2\\t%0.<Vwtype>, %1.<Vtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_mul_<Vetype>_scalar_long")]
 )
 
@@ -2647,10 +2571,7 @@
 		(match_operand:<VCONQ> 3 "register_operand" "<vwx>")
 		(parallel [(match_operand:SI 4 "immediate_operand" "i")]))))))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[4]));
-    return "<su>mull2\\t%0.<Vwtype>, %1.<Vtype>, %3.<Vetype>[%4]";
-  }
+  "<su>mull2\\t%0.<Vwtype>, %1.<Vtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_mul_<Vetype>_scalar_long")]
 )
 
@@ -2723,10 +2644,7 @@
 		  (parallel [(match_operand:SI 4 "immediate_operand" "i")])))))
 	  (match_operand:<VWIDE> 1 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[4]));
-    return "<su>mlal\\t%0.<Vwtype>, %2.<Vcondtype>, %3.<Vetype>[%4]";
-  }
+  "<su>mlal\\t%0.<Vwtype>, %2.<Vcondtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
@@ -2745,10 +2663,7 @@
 		  (parallel [(match_operand:SI 5 "immediate_operand" "i")])))))
 	  (match_operand:<VWIDE> 1 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[5] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[5]));
-    return "<su>mlal2\\t%0.<Vwtype>, %2.<Vtype>, %4.<Vetype>[%5]";
-  }
+  "<su>mlal2\\t%0.<Vwtype>, %2.<Vtype>, %4.<Vetype>[%[ENDIAN_LANE:4,5]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
@@ -2782,10 +2697,7 @@
 		  (parallel [(match_operand:SI 5 "immediate_operand" "i")])))))
 	  (match_operand:<VWIDE> 1 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[5] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[5]));
-    return "<su>mlal2\\t%0.<Vwtype>, %2.<Vtype>, %4.<Vetype>[%5]";
-  }
+  "<su>mlal2\\t%0.<Vwtype>, %2.<Vtype>, %4.<Vetype>[%[ENDIAN_LANE:4,5]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
@@ -2817,10 +2729,7 @@
 	     (match_operand:VDQHS 3 "register_operand" "<vwx>")
 	     (parallel [(match_operand:SI 4 "immediate_operand" "i")])))))))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[4]));
-    return "<su>mlsl\\t%0.<Vwtype>, %2.<Vcondtype>, %3.<Vetype>[%4]";
-  }
+  "<su>mlsl\\t%0.<Vwtype>, %2.<Vcondtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
@@ -2840,10 +2749,7 @@
 		  (parallel [(match_operand:SI 5 "immediate_operand" "i")]))))
 	  )))]
   "TARGET_SIMD"
-  {
-    operands[5] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[5]));
-    return "<su>mlsl2\\t%0.<Vwtype>, %2.<Vtype>, %4.<Vetype>[%5]";
-  }
+  "<su>mlsl2\\t%0.<Vwtype>, %2.<Vtype>, %4.<Vetype>[%[ENDIAN_LANE:4,5]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
@@ -2878,10 +2784,7 @@
 		  (parallel [(match_operand:SI 5 "immediate_operand" "i")]))))
 	  )))]
   "TARGET_SIMD"
-  {
-    operands[5] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[5]));
-    return "<su>mlsl2\\t%0.<Vwtype>, %2.<Vtype>, %4.<Vetype>[%5]";
-  }
+  "<su>mlsl2\\t%0.<Vwtype>, %2.<Vtype>, %4.<Vetype>[%[ENDIAN_LANE:4,5]]"
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
@@ -3024,10 +2927,7 @@
 	  (match_operand:VHSDF 3 "register_operand" "w")
 	  (match_operand:VHSDF 4 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    return "fmla\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "fmla\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mla_<stype>_scalar<q>")]
 )
 
@@ -3043,10 +2943,7 @@
 	  (match_operand:VDQHSF 3 "register_operand" "w")
 	  (match_operand:VDQHSF 4 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<VSWAP_WIDTH>mode, INTVAL (operands[2]));
-    return "fmla\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "fmla\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mla_<stype>_scalar<q>")]
 )
 
@@ -3077,10 +2974,7 @@
 	  (match_operand:<VEL> 3 "register_operand" "w")
 	  (match_operand:<VEL> 4 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    return "fmla\\t%<Vetype>0, %<Vetype>3, %1.<Vetype>[%2]";
-  }
+  "fmla\\t%<Vetype>0, %<Vetype>3, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mla_<stype>_q")]
 )
 
@@ -3112,10 +3006,7 @@
 	  (match_operand:VHSDF 3 "register_operand" "w")
 	  (match_operand:VHSDF 4 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    return "fmls\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "fmls\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mla_<stype>_scalar<q>")]
 )
 (define_insn "*aarch64_fnma4_elt<mode><vczle><vczbe>_alt"
@@ -3129,10 +3020,7 @@
 	      (parallel [(match_operand:SI 2 "immediate_operand")])))
 	  (match_operand:VHSDF 4 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    return "fmls\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "fmls\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mla_<stype>_scalar<q>")]
 )
 
@@ -3149,10 +3037,7 @@
 	  (match_operand:VDQHSF 3 "register_operand" "w")
 	  (match_operand:VDQHSF 4 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<VSWAP_WIDTH>mode, INTVAL (operands[2]));
-    return "fmls\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "fmls\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mla_<stype>_scalar<q>")]
 )
 (define_insn "*aarch64_fnma4_elt_<vswap_width_name><mode><vczle><vczbe>_alt"
@@ -3166,10 +3051,7 @@
 	      (parallel [(match_operand:SI 2 "immediate_operand")])))
 	  (match_operand:VDQHSF 4 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<VSWAP_WIDTH>mode, INTVAL (operands[2]));
-    return "fmls\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%2]";
-  }
+  "fmls\\t%0.<Vtype>, %3.<Vtype>, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mla_<stype>_scalar<q>")]
 )
 
@@ -3214,10 +3096,7 @@
 	  (match_operand:<VEL> 3 "register_operand" "w")
 	  (match_operand:<VEL> 4 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    return "fmls\\t%<Vetype>0, %<Vetype>3, %1.<Vetype>[%2]";
-  }
+  "fmls\\t%<Vetype>0, %<Vetype>3, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mla_<stype>_q")]
 )
 (define_insn "*aarch64_fnma<mode>4_elt_to_scalar_alt"
@@ -3230,10 +3109,7 @@
 	    (parallel [(match_operand:SI 2 "immediate_operand")]))
 	  (match_operand:<VEL> 4 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    return "fmls\\t%<Vetype>0, %<Vetype>3, %1.<Vetype>[%2]";
-  }
+  "fmls\\t%<Vetype>0, %<Vetype>3, %1.<Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_fp_mla_<stype>_q")]
 )
 
@@ -4801,11 +4677,7 @@
 	    (match_operand:VDQQH 1 "register_operand" "w")
 	    (parallel [(match_operand:SI 2 "immediate_operand" "i")]))))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<VDQQH:MODE>mode,
-					   INTVAL (operands[2]));
-    return "smov\\t%<GPI:w>0, %1.<VDQQH:Vetype>[%2]";
-  }
+  "smov\\t%<GPI:w>0, %1.<VDQQH:Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_to_gp<VDQQH:q>")]
 )
 
@@ -4816,11 +4688,7 @@
 	    (match_operand:VDQQH 1 "register_operand" "w")
 	    (parallel [(match_operand:SI 2 "immediate_operand" "i")]))))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<VDQQH:MODE>mode,
-					   INTVAL (operands[2]));
-    return "umov\\t%w0, %1.<VDQQH:Vetype>[%2]";
-  }
+  "umov\\t%w0, %1.<VDQQH:Vetype>[%[ENDIAN_LANE:1,2]]"
   [(set_attr "type" "neon_to_gp<VDQQH:q>")]
 )
 
@@ -4830,24 +4698,15 @@
 ;; Extracting lane zero is split into a simple move when it is between SIMD
 ;; registers or a store.
 (define_insn_and_split "@aarch64_get_lane<mode>"
-  [(set (match_operand:<VEL> 0 "aarch64_simd_nonimmediate_operand" "=?r, w, Utv")
+  [(set (match_operand:<VEL> 0 "aarch64_simd_nonimmediate_operand")
 	(vec_select:<VEL>
-	  (match_operand:VALL_F16 1 "register_operand" "w, w, w")
-	  (parallel [(match_operand:SI 2 "immediate_operand" "i, i, i")])))]
+	  (match_operand:VALL_F16 1 "register_operand")
+	  (parallel [(match_operand:SI 2 "immediate_operand")])))]
   "TARGET_SIMD"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[2]));
-    switch (which_alternative)
-      {
-	case 0:
-	  return "umov\\t%<vwcore>0, %1.<Vetype>[%2]";
-	case 1:
-	  return "dup\\t%<Vetype>0, %1.<Vetype>[%2]";
-	case 2:
-	  return "st1\\t{%1.<Vetype>}[%2], %0";
-	default:
-	  gcc_unreachable ();
-      }
+  {@ [cons: =0 , 1 , 2 ; attrs: type]
+     [ ?r    , w , i ; neon_to_gp<q>           ] umov\t%<vwcore>0, %1.<Vetype>[%[ENDIAN_LANE:1,2]]
+     [ w     , w , i ; neon_dup<q>             ] dup\t%<Vetype>0, %1.<Vetype>[%[ENDIAN_LANE:1,2]]
+     [ Utv   , w , i ; neon_store1_one_lane<q> ] st1\t{%1.<Vetype>}[%[ENDIAN_LANE:1,2]], %0
   }
  "&& reload_completed
   && ENDIAN_LANE_N (<nunits>, INTVAL (operands[2])) == 0"
@@ -4855,7 +4714,6 @@
  {
    operands[1] = aarch64_replace_reg_mode (operands[1], <VEL>mode);
  }
-  [(set_attr "type" "neon_to_gp<q>, neon_dup<q>, neon_store1_one_lane<q>")]
 )
 
 (define_insn "*aarch64_get_high<mode>"
@@ -5851,10 +5709,7 @@
 	    (parallel [(match_operand:SI 3 "immediate_operand" "i")])))]
 	 UNSPEC_FMULX))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<VSWAP_WIDTH>mode, INTVAL (operands[3]));
-    return "fmulx\t%<v>0<Vmtype>, %<v>1<Vmtype>, %2.<Vetype>[%3]";
-  }
+  "fmulx\t%<v>0<Vmtype>, %<v>1<Vmtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_fp_mul_<Vetype>_scalar<q>")]
 )
 
@@ -5870,10 +5725,7 @@
 	    (parallel [(match_operand:SI 3 "immediate_operand" "i")])))]
 	 UNSPEC_FMULX))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[3]));
-    return "fmulx\t%<v>0<Vmtype>, %<v>1<Vmtype>, %2.<Vetype>[%3]";
-  }
+  "fmulx\t%<v>0<Vmtype>, %<v>1<Vmtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_fp_mul_<Vetype><q>")]
 )
 
@@ -5904,10 +5756,7 @@
 	    (parallel [(match_operand:SI 3 "immediate_operand" "i")]))]
 	 UNSPEC_FMULX))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[3]));
-    return "fmulx\t%<Vetype>0, %<Vetype>1, %2.<Vetype>[%3]";
-  }
+  "fmulx\t%<Vetype>0, %<Vetype>1, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "fmul<Vetype>")]
 )
 ;; <su>q<addsub>
@@ -6295,9 +6144,7 @@
              (parallel [(match_operand:SI 3 "immediate_operand" "i")]))]
 	 VQDMULH))]
   "TARGET_SIMD"
-  "*
-   operands[3] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[3]));
-   return \"sq<r>dmulh\\t%0.<Vtype>, %1.<Vtype>, %2.<Vetype>[%3]\";"
+  "sq<r>dmulh\\t%0.<Vtype>, %1.<Vtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar<q>")]
 )
 
@@ -6310,9 +6157,7 @@
              (parallel [(match_operand:SI 3 "immediate_operand" "i")]))]
 	 VQDMULH))]
   "TARGET_SIMD"
-  "*
-   operands[3] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[3]));
-   return \"sq<r>dmulh\\t%0.<Vtype>, %1.<Vtype>, %2.<Vetype>[%3]\";"
+  "sq<r>dmulh\\t%0.<Vtype>, %1.<Vtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar<q>")]
 )
 
@@ -6325,9 +6170,7 @@
              (parallel [(match_operand:SI 3 "immediate_operand" "i")]))]
 	 VQDMULH))]
   "TARGET_SIMD"
-  "*
-   operands[3] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[3]));
-   return \"sq<r>dmulh\\t%<v>0, %<v>1, %2.<v>[%3]\";"
+  "sq<r>dmulh\\t%<v>0, %<v>1, %2.<v>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar<q>")]
 )
 
@@ -6340,9 +6183,7 @@
              (parallel [(match_operand:SI 3 "immediate_operand" "i")]))]
 	 VQDMULH))]
   "TARGET_SIMD"
-  "*
-   operands[3] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[3]));
-   return \"sq<r>dmulh\\t%<v>0, %<v>1, %2.<v>[%3]\";"
+  "sq<r>dmulh\\t%<v>0, %<v>1, %2.<v>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar<q>")]
 )
 
@@ -6372,11 +6213,7 @@
 	     (parallel [(match_operand:SI 4 "immediate_operand" "i")]))]
 	  SQRDMLH_AS))]
    "TARGET_SIMD_RDMA"
-   {
-     operands[4] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[4]));
-     return
-      "sqrdml<SQRDMLH_AS:rdma_as>h\\t%0.<Vtype>, %2.<Vtype>, %3.<Vetype>[%4]";
-   }
+   "sqrdml<SQRDMLH_AS:rdma_as>h\\t%0.<Vtype>, %2.<Vtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
    [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6390,11 +6227,7 @@
 	     (parallel [(match_operand:SI 4 "immediate_operand" "i")]))]
 	  SQRDMLH_AS))]
    "TARGET_SIMD_RDMA"
-   {
-     operands[4] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[4]));
-     return
-      "sqrdml<SQRDMLH_AS:rdma_as>h\\t%<v>0, %<v>2, %3.<Vetype>[%4]";
-   }
+   "sqrdml<SQRDMLH_AS:rdma_as>h\\t%<v>0, %<v>2, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
    [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6410,11 +6243,7 @@
 	     (parallel [(match_operand:SI 4 "immediate_operand" "i")]))]
 	  SQRDMLH_AS))]
    "TARGET_SIMD_RDMA"
-   {
-     operands[4] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[4]));
-     return
-      "sqrdml<SQRDMLH_AS:rdma_as>h\\t%0.<Vtype>, %2.<Vtype>, %3.<Vetype>[%4]";
-   }
+   "sqrdml<SQRDMLH_AS:rdma_as>h\\t%0.<Vtype>, %2.<Vtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
    [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6428,11 +6257,7 @@
 	     (parallel [(match_operand:SI 4 "immediate_operand" "i")]))]
 	  SQRDMLH_AS))]
    "TARGET_SIMD_RDMA"
-   {
-     operands[4] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[4]));
-     return
-      "sqrdml<SQRDMLH_AS:rdma_as>h\\t%<v>0, %<v>2, %3.<v>[%4]";
-   }
+   "sqrdml<SQRDMLH_AS:rdma_as>h\\t%<v>0, %<v>2, %3.<v>[%[ENDIAN_LANE:3,4]]"
    [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6488,11 +6313,7 @@
 	    (const_int 1))
 	  (match_operand:<VWIDE> 1 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[4]));
-    return
-      "sqdmlal\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlal\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6512,11 +6333,7 @@
 	      ))
 	    (const_int 1))))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[4]));
-    return
-      "sqdmlsl\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlsl\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6537,11 +6354,7 @@
 	      ))
 	    (const_int 1))))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[4]));
-    return
-      "sqdmlsl\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlsl\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6561,11 +6374,7 @@
 	    (const_int 1))
 	  (match_operand:<VWIDE> 1 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[4]));
-    return
-      "sqdmlal\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlal\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6585,11 +6394,7 @@
 	    (const_int 1))
 	  (match_operand:<VWIDE> 1 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[4]));
-    return
-      "sqdmlal\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlal\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6608,11 +6413,7 @@
               )
 	    (const_int 1))))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[4]));
-    return
-      "sqdmlsl\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlsl\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6632,11 +6433,7 @@
 	    (const_int 1))
 	  (match_operand:<VWIDE> 1 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[4]));
-    return
-      "sqdmlal\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlal\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6655,11 +6452,7 @@
               )
 	    (const_int 1))))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[4]));
-    return
-      "sqdmlsl\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlsl\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6778,11 +6571,7 @@
 		    ))))
 	      (const_int 1))))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[4]));
-    return
-     "sqdmlsl2\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlsl2\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6804,11 +6593,7 @@
 	      (const_int 1))
 	  (match_operand:<VWIDE> 1 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[4]));
-    return
-     "sqdmlal2\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlal2\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6830,11 +6615,7 @@
 		    ))))
 	      (const_int 1))))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[4]));
-    return
-     "sqdmlsl2\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlsl2\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6856,11 +6637,7 @@
 	      (const_int 1))
 	  (match_operand:<VWIDE> 1 "register_operand" "0")))]
   "TARGET_SIMD"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[4]));
-    return
-     "sqdmlal2\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%4]";
-  }
+  "sqdmlal2\\t%<vw2>0<Vmwtype>, %<v>2<Vmtype>, %3.<Vetype>[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
@@ -6984,10 +6761,7 @@
 	       ))
 	     (const_int 1)))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[3]));
-    return "sqdmull\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%3]";
-  }
+  "sqdmull\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
@@ -7005,10 +6779,7 @@
 	       ))
 	     (const_int 1)))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[3]));
-    return "sqdmull\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%3]";
-  }
+  "sqdmull\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
@@ -7025,10 +6796,7 @@
 	       ))
 	     (const_int 1)))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[3]));
-    return "sqdmull\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%3]";
-  }
+  "sqdmull\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
@@ -7045,10 +6813,7 @@
 	       ))
 	     (const_int 1)))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[3]));
-    return "sqdmull\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%3]";
-  }
+  "sqdmull\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
@@ -7121,10 +6886,7 @@
 	       ))
 	     (const_int 1)))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<VCOND>mode, INTVAL (operands[3]));
-    return "sqdmull2\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%3]";
-  }
+  "sqdmull2\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
@@ -7144,10 +6906,7 @@
 	       ))
 	     (const_int 1)))]
   "TARGET_SIMD"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<VCONQ>mode, INTVAL (operands[3]));
-    return "sqdmull2\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%3]";
-  }
+  "sqdmull2\\t%<vw2>0<Vmwtype>, %<v>1<Vmtype>, %2.<Vetype>[%[ENDIAN_LANE:2,3]]"
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
@@ -8381,11 +8140,7 @@
 		     (match_operand:SI 2 "immediate_operand" "i")]
 		     UNSPEC_STL1_LANE))]
   "TARGET_RCPC3"
-  {
-    operands[2] = aarch64_endian_lane_rtx (<MODE>mode,
-					   INTVAL (operands[2]));
-    return "stl1\\t{%S1.<Vetype>}[%2], %0";
-  }
+  "stl1\\t{%S1.<Vetype>}[%[ENDIAN_LANE:1,2]], %0"
   [(set_attr "type" "neon_store2_one_lane")]
 )
 
@@ -8411,11 +8166,7 @@
 		(match_operand:SI 3 "immediate_operand" "i")]
 		UNSPEC_LDAP1_LANE))]
   "TARGET_RCPC3"
-  {
-    operands[3] = aarch64_endian_lane_rtx (<MODE>mode,
-					   INTVAL (operands[3]));
-    return "ldap1\\t{%S0.<Vetype>}[%3], %1";
-  }
+  "ldap1\\t{%S0.<Vetype>}[%[ENDIAN_LANE:0,3]], %1"
   [(set_attr "type" "neon_load2_one_lane")]
 )
 
@@ -10264,12 +10015,7 @@
 	    UNSPEC_BFDOT)
 	  (match_operand:VDQSF 1 "register_operand" "0")))]
   "TARGET_BF16_SIMD"
-{
-  int nunits = GET_MODE_NUNITS (<VBF:MODE>mode).to_constant ();
-  int lane = INTVAL (operands[4]);
-  operands[4] = gen_int_mode (ENDIAN_LANE_N (nunits / 2, lane), SImode);
-  return "bfdot\t%0.<VDQSF:Vtype>, %2.<VDQSF:Vbfdottype>, %3.2h[%4]";
-}
+  "bfdot\t%0.<VDQSF:Vtype>, %2.<VDQSF:Vbfdottype>, %3.2h[%[ENDIAN_LANE<VBF:dot_lane_count>:4]]"
   [(set_attr "type" "neon_dot<VDQSF:q>")]
 )
 
@@ -10317,10 +10063,7 @@
                                   (match_operand:SI 4 "const_int_operand" "n")]
                      BF_MLA)))]
   "TARGET_BF16_SIMD"
-{
-  operands[4] = aarch64_endian_lane_rtx (<MODE>mode, INTVAL (operands[4]));
-  return "bfmlal<bt>\\t%0.4s, %2.8h, %3.h[%4]";
-}
+  "bfmlal<bt>\\t%0.4s, %2.8h, %3.h[%[ENDIAN_LANE:3,4]]"
   [(set_attr "type" "neon_fp_mla_s_scalar_q")]
 )
 
@@ -10562,11 +10305,7 @@
 	  (reg:DI FPM_REGNUM)]
 	FMLAL_FP8_HF))]
   "TARGET_FP8FMA"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VB:MODE>mode,
-					   INTVAL (operands[4]));
-    return "<insn>\t%0.<V8HF_ONLY:Vtype>, %2.16b, %3.b[%4]";
-  }
+  "<insn>\t%0.<V8HF_ONLY:Vtype>, %2.16b, %3.b[%[ENDIAN_LANE:3,4]]"
 )
 
 (define_insn "@aarch64_<insn><mode>"
@@ -10593,11 +10332,7 @@
 	  (reg:DI FPM_REGNUM)]
 	FMLALL_FP8_SF))]
   "TARGET_FP8FMA"
-  {
-    operands[4] = aarch64_endian_lane_rtx (<VB:MODE>mode,
-					   INTVAL (operands[4]));
-    return "<insn>\t%0.<V4SF_ONLY:Vtype>, %2.16b, %3.b[%4]";
-  }
+  "<insn>\t%0.<V4SF_ONLY:Vtype>, %2.16b, %3.b[%[ENDIAN_LANE:3,4]]"
 )
 
 (define_insn "@aarch64_<insn><mode>"
