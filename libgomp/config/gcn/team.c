@@ -90,20 +90,24 @@ gomp_gcn_enter_kernel (void)
 
       /* Initialize the low-latency heap.  The header is the size.  */
       void __lds *lowlat = (void __lds *)GCN_LOWLAT_HEAP;
-      hsa_kernel_dispatch_packet_t *queue_ptr = __builtin_gcn_dispatch_ptr ();
+      hsa_kernel_dispatch_packet_t *queue_ptr
+	= (hsa_kernel_dispatch_packet_t *) __builtin_gcn_dispatch_ptr ();
       __gcn_lowlat_init ((void*)(uintptr_t)(void __flat*)lowlat,
 			 queue_ptr->group_segment_size - GCN_LOWLAT_HEAP);
 
       /* Allocate and initialize the team-local-storage data.  */
-      struct gomp_thread *thrs = team_malloc_cleared (sizeof (*thrs)
+      struct gomp_thread *thrs
+	= (struct gomp_thread *) team_malloc_cleared (sizeof (*thrs)
 						      * numthreads);
       set_gcn_thrs (thrs);
 
       /* Allocate and initialize a pool of threads in the team.
          The threads are already running, of course, we just need to manage
          the communication between them.  */
-      struct gomp_thread_pool *pool = team_malloc (sizeof (*pool));
-      pool->threads = team_malloc (sizeof (void *) * numthreads);
+      struct gomp_thread_pool *pool
+	= (struct gomp_thread_pool *) team_malloc (sizeof (*pool));
+      pool->threads
+	= (struct gomp_thread **) team_malloc (sizeof (void *) * numthreads);
       for (int tid = 0; tid < numthreads; tid++)
 	pool->threads[tid] = &thrs[tid];
       pool->threads_size = numthreads;

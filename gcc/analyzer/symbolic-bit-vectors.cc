@@ -146,7 +146,6 @@ public:
   : m_sm (sm),
     m_hexdump_opts (hexdump_opts),
     m_num_columns (1),
-    m_x_bit_range (0),
     m_x_binary (-1),
     m_x_hex (-1),
     m_x_ascii (-1)
@@ -333,7 +332,6 @@ private:
 
   const hexdump_options &m_hexdump_opts;
   int m_num_columns;
-  int m_x_bit_range;
   int m_x_binary;
   int m_x_hex;
   int m_x_ascii;
@@ -667,6 +665,14 @@ bit_vector::derived_from_initial_value_p () const
       {
 	auto &from_sval = static_cast <const bit_vector_from_svalue &> (*this);
 	return from_sval.get_svalue ().derived_from_initial_value_p ();
+      }
+
+    case bit_vector::kind::from_ubc:
+      {
+	/* Baseline contents are the initial contents of a region.  */
+	auto &from_ubc = static_cast <const bit_vector_from_ubc &> (*this);
+	return (from_ubc.get_bit_contents ().dyn_cast_baseline_bit_contents ()
+		!= nullptr);
       }
     }
 }
@@ -1577,7 +1583,7 @@ bool
 bit_vector_from_svalue::
 maybe_print_for_user (pretty_printer *pp,
 		      const region_model &model,
-		      const symbolic::node *outer_node) const
+		      const symbolic::node *) const
 {
   return m_sval.maybe_print_for_user (pp, model, nullptr);
 }

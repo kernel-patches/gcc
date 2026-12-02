@@ -3421,7 +3421,7 @@
    operands[6] = gen_rtx_UNSPEC (<MODE>mode, v, u);
  })
 
-(define_insn_and_split "*minmax<mode>3_2"
+(define_insn_and_split "*minmax<mode>3_2<blendv_or_movcc>"
   [(set (match_operand:VF_128_256 0 "register_operand")
 	(unspec:VF_128_256
 	  [(match_operand:VF_128_256 1 "nonimmediate_operand")
@@ -3429,7 +3429,7 @@
 	   (lt:VF_128_256
 	     (match_operand:VF_128_256 3 "nonimmediate_operand")
 	     (match_operand:VF_128_256 4 "nonimmediate_operand"))]
-	     UNSPEC_BLENDV))]
+	     BLENDV_OR_MOVCC))]
   "TARGET_SSE && ix86_pre_reload_split ()
    && ((rtx_equal_p (operands[1], operands[3])
 	&& rtx_equal_p (operands[2], operands[4]))
@@ -3445,10 +3445,38 @@
 
    if (MEM_P (operands[2]))
      operands[2] = force_reg (<MODE>mode, operands[2]);
+   /* ieee_<ieee_maxmin><mode>3 takes a vector_operand here, which rejects
+      a misaligned MEM without AVX.  Use a register in that case.  */
+   if (!vector_operand (operands[1], <MODE>mode))
+     operands[1] = force_reg (<MODE>mode, operands[1]);
    rtvec v = gen_rtvec (2, operands[2], operands[1]);
    operands[5] = gen_rtx_UNSPEC (<MODE>mode, v, u);
  })
 
+
+;; A vector conditional move on a target that avoids blendv
+;; (see ix86_expand_sse_movcc).  It is kept as one insn so that combine
+;; can turn it into a min or max, and is split into
+;; (op3 & op2) | (~op3 & op1) otherwise by ix86_expand_sse_movcc_logic.
+;; Constant arms are accepted so that a constant that only becomes known
+;; after expand (e.g. a zero arm after if-conversion) still gets the
+;; shorter sequences there.
+(define_insn_and_split "*sse_movcc_logic<mode>"
+  [(set (match_operand:VF_128_256 0 "register_operand")
+	(unspec:VF_128_256
+	  [(match_operand:VF_128_256 1 "vector_or_const_vector_operand")
+	   (match_operand:VF_128_256 2 "vector_or_const_vector_operand")
+	   (match_operand:VF_128_256 3 "register_operand")]
+	  UNSPEC_SSE_MOVCC))]
+  "TARGET_SSE && ix86_pre_reload_split ()"
+  "#"
+  "&& 1"
+  [(const_int 0)]
+{
+  ix86_expand_sse_movcc_logic (operands[0], operands[3], operands[2],
+			       operands[1]);
+  DONE;
+})
 
 (define_insn_and_split "*minmax<mode>3_3"
   [(set (match_operand:VF_128_256 0 "register_operand")
@@ -3469,6 +3497,10 @@
      u = UNSPEC_IEEE_MAX;
 
    rtx tmp = force_reg (<MODE>mode, operands[3]);
+   /* ieee_<ieee_maxmin><mode>3 takes a vector_operand here, which rejects
+      a misaligned MEM without AVX.  Use a register in that case.  */
+   if (!vector_operand (operands[2], <MODE>mode))
+     operands[2] = force_reg (<MODE>mode, operands[2]);
    rtvec v = gen_rtvec (2, tmp, operands[2]);
    operands[5] = gen_rtx_UNSPEC (<MODE>mode, v, u);
  })
@@ -19304,6 +19336,11 @@ gen = gen_insn_fix<fixunssuffix>_trunc<ssehalfvecmodelower><vunpckfixt_model>2;
   const char *ops;
   const char *tmp;
   const char *ssesuffix;
+  /* vpandn has no EVEX form, so an EGPR address needs vpandn[dq].  */
+  bool evex_p = (which_alternative == 2
+		 && (TARGET_AVX512VL
+		     || (MEM_P (operands[2])
+			 && x86_extended_rex2reg_mentioned_p (operands[2]))));
 
   switch (get_attr_mode (insn))
     {
@@ -19332,11 +19369,10 @@ gen = gen_insn_fix<fixunssuffix>_trunc<ssehalfvecmodelower><vunpckfixt_model>2;
 	case E_V4DImode:
 	case E_V4SImode:
 	case E_V2DImode:
-	  ssesuffix = (TARGET_AVX512VL && which_alternative == 2
-		       ? "<ssemodesuffix>" : "");
+	  ssesuffix = evex_p ? "<ssemodesuffix>" : "";
 	  break;
 	default:
-	  ssesuffix = TARGET_AVX512VL && which_alternative == 2 ? "q" : "";
+	  ssesuffix = evex_p ? "q" : "";
 	}
       break;
 

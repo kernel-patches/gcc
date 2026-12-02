@@ -202,7 +202,7 @@ parse_schedule (const char *env, const char *val, void *const params[])
 
   if (monotonic == 1
       || (monotonic == 0 && *schedule == GFS_STATIC))
-    *schedule |= GFS_MONOTONIC;
+    *schedule = (enum gomp_schedule_type) (*schedule | GFS_MONOTONIC);
 
   while (isspace ((unsigned char) *val))
     ++val;
@@ -388,7 +388,8 @@ parse_unsigned_long_list (const char *env, const char *val,
 		{
 		  unsigned long *n;
 		  nalloced = nalloced ? nalloced * 2 : 16;
-		  n = realloc (values, nalloced * sizeof (unsigned long));
+		  n = (unsigned long *) realloc
+		    (values, nalloced * sizeof (unsigned long));
 		  if (n == NULL)
 		    {
 		      free (values);
@@ -474,7 +475,8 @@ parse_target_offload (const char *env, const char *val, void *const params[])
     ++val;
   if (new_offload != -1 && *val == '\0')
     {
-      *(enum gomp_target_offload_t *) params[0] = new_offload;
+      *(enum gomp_target_offload_t *) params[0]
+	= (enum gomp_target_offload_t) new_offload;
       return true;
     }
 
@@ -546,7 +548,7 @@ parse_bind_var (const char *env, const char *val, void *const params[])
 		{
 		  char *n;
 		  nalloced = nalloced ? nalloced * 2 : 16;
-		  n = realloc (values, nalloced);
+		  n = (char *) realloc (values, nalloced);
 		  if (n == NULL)
 		    {
 		      free (values);
@@ -1381,7 +1383,8 @@ parse_allocator (const char *env, const char *val, void *const params[])
 	    ++ntraits;
 	  ++cp;
 	}
-      traits = gomp_alloca (ntraits * sizeof (omp_alloctrait_t));
+      traits = (omp_alloctrait_t *) gomp_alloca (ntraits
+						 * sizeof (omp_alloctrait_t));
       size_t n = 0;
       while (*val != '\0')
 	{
@@ -1494,7 +1497,7 @@ parse_allocator (const char *env, const char *val, void *const params[])
       if (ntraits)
 	{
 	  assert (memspace);
-	  *ret = omp_init_allocator (*ret, ntraits, traits);
+	  *ret = omp_init_allocator ((omp_memspace_handle_t) *ret, ntraits, traits);
 	  if (*ret == omp_null_allocator)
 	    {
 	      gomp_error ("Allocator of environment variable %.*s cannot be "
@@ -1669,7 +1672,7 @@ static const struct envvar
 {
   const char *name;
   int name_len;
-  uint8_t flag_vars[3];
+  enum gomp_icvs flag_vars[3];
   uint8_t flag;
   bool (*parse_func) (const char *, const char *, void *const[]);
 } envvars[] = {
@@ -1734,7 +1737,7 @@ static const struct envvar
 
 static const struct host_envvar
 {
-  unsigned char flag_var;
+  enum gomp_icvs flag_var;
   void *dest[3];
   int type_code;
 } host_envvars[] = {
@@ -2325,7 +2328,7 @@ cleanup_env (void)
   if (gomp_def_allocator_envvar != NULL)
     {
       free (gomp_def_allocator_envvar);
-      omp_destroy_allocator (gomp_def_allocator);
+      omp_destroy_allocator ((omp_allocator_handle_t) gomp_def_allocator);
     }
 }
 
@@ -2505,7 +2508,8 @@ initialize_env (void)
       const char *env = getenv ("OMP_NESTED");
 
       /* OMP_NESTED is deprecated in OpenMP 5.0.  */
-      if (parse_boolean ("OMP_NESTED", env, (void *[]) {&nested}))
+      void *const nested_params[] = {&nested};
+      if (parse_boolean ("OMP_NESTED", env, nested_params))
 	gomp_global_icv.max_active_levels_var
 	  = nested ? gomp_supported_active_levels : 1;
       else if (gomp_nthreads_var_list_len > 1 || gomp_bind_var_list_len > 1)
@@ -2591,10 +2595,12 @@ initialize_env (void)
   if (!(none != NULL && gomp_get_icv_flag (none->flags, GOMP_ICV_STACKSIZE)))
     {
       const char *env = getenv ("GOMP_STACKSIZE");
-      if (env != NULL
-	  && parse_stacksize ("GOMP_STACKSIZE", env,
-			      (void *[]) {&none->icvs.stacksize}))
-	gomp_set_icv_flag (&none->flags, GOMP_ICV_STACKSIZE);
+      if (env != NULL)
+	{
+	  void *const stacksize_params[] = {&none->icvs.stacksize};
+	  if (parse_stacksize ("GOMP_STACKSIZE", env, stacksize_params))
+	    gomp_set_icv_flag (&none->flags, GOMP_ICV_STACKSIZE);
+	}
     }
   if (none != NULL && gomp_get_icv_flag (none->flags, GOMP_ICV_STACKSIZE))
     stacksize = none->icvs.stacksize;
@@ -2634,8 +2640,8 @@ initialize_env (void)
 
   /* OpenACC.  */
 
-  if (!parse_int ("ACC_DEVICE_NUM", getenv ("ACC_DEVICE_NUM"),
-		  (void *[]) {&goacc_device_num, (void *) true}))
+  void *const adn_params[] = {&goacc_device_num, (void *) true};
+  if (!parse_int ("ACC_DEVICE_NUM", getenv ("ACC_DEVICE_NUM"), adn_params))
     goacc_device_num = 0;
 
   parse_acc_device_type ();

@@ -58,6 +58,7 @@ gomp_get_numa_distance (int node1, int node2)
   static int *numa_distances = NULL;
   static unsigned num_remap = 0;
   static unsigned *remap = NULL;
+  unsigned constexpr UNSET_REMAP = (unsigned) -1;
 
 retry:
   int num = __atomic_load_n (&num_numa_nodes, MEMMODEL_RELAXED);
@@ -101,15 +102,13 @@ retry:
 
   /* Create mapping array between the node number and contiguous
      n-th online node count. */
-  unsigned constexpr UNSET_REMAP = (unsigned) -1;
   num_remap = 8;
-  remap = malloc (sizeof (*remap) * num_remap);
+  remap = (unsigned *) malloc (sizeof (*remap) * num_remap);
   if (!remap)
     goto fail;
   for (int i = 0; i < num_remap; i++)
     remap[i] = UNSET_REMAP;
-  char *q = lineptr;
-  while (*q && *q != '\n')
+  for (char *q = lineptr; *q && *q != '\n';)
     {
       unsigned nfirst, nlast;
       char *end;
@@ -131,7 +130,7 @@ retry:
       if (num_remap <= nlast)
 	{
 	  int n = nlast > 2 * num_remap ? nlast + 1 : num_remap * 2;
-	  remap = realloc (remap, sizeof (*remap) * n);
+	  remap = (unsigned *) realloc (remap, sizeof (*remap) * n);
 	  if (!remap || n <= nlast)
 	    goto fail;
 	  for (int i = num_remap; i < n; i++)

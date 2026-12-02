@@ -3000,7 +3000,7 @@
   DONE;
  })
 
-(define_insn "add<mode>3_compare0"
+(define_insn "@add<mode>3_compare0"
   [(set (reg:CC_NZ CC_REGNUM)
 	(compare:CC_NZ
 	 (plus:GPI (match_operand:GPI 1 "register_operand")
@@ -3127,7 +3127,7 @@
   [(set_attr "type" "alus_sreg")]
 )
 
-(define_insn "*adds_shift_imm_<mode>"
+(define_insn "@adds_<optab>_imm_<mode>"
   [(set (reg:CC_NZ CC_REGNUM)
 	(compare:CC_NZ
 	 (plus:GPI (ASHIFT:GPI
@@ -3143,7 +3143,7 @@
   [(set_attr "type" "alus_shift_imm")]
 )
 
-(define_insn "*subs_shift_imm_<mode>"
+(define_insn "@subs_<optab>_imm_<mode>"
   [(set (reg:CC_NZ CC_REGNUM)
 	(compare:CC_NZ
 	 (minus:GPI (match_operand:GPI 1 "register_operand" "r")
@@ -3815,7 +3815,7 @@
   [(set_attr "type" "alus_sreg")]
 )
 
-(define_insn "sub<mode>3_compare1_imm"
+(define_insn "@sub<mode>3_compare1_imm"
   [(set (reg:CC CC_REGNUM)
 	(compare:CC
 	  (match_operand:GPI 1 "register_operand")
@@ -3832,7 +3832,7 @@
   [(set_attr "type" "alus_imm")]
 )
 
-(define_insn "sub<mode>3_compare1"
+(define_insn "@sub<mode>3_compare1"
   [(set (reg:CC CC_REGNUM)
 	(compare:CC
 	  (match_operand:GPI 1 "aarch64_reg_or_zero" "rkZ")
@@ -5058,33 +5058,35 @@
 )
 
 ;; Reversed CRC
-(define_expand "crc_rev<ALLI:mode><ALLX:mode>4"
+(define_expand "crc_rev<ALLI:mode><ALLI_2:mode>4"
   [;; return value (calculated CRC)
-   (match_operand:ALLX 0 "register_operand" "=r")
+   (match_operand:ALLI_2 0 "register_operand" "=r")
    ;; initial CRC
-   (match_operand:ALLX 1 "register_operand" "r")
+   (match_operand:ALLI_2 1 "register_operand" "r")
    ;; data
    (match_operand:ALLI 2 "register_operand" "r")
    ;; polynomial without leading 1
-   (match_operand:ALLX 3 "const_int_operand")]
+   (match_operand:ALLI_2 3 "const_int_operand")]
   ""
   {
     /* If the polynomial is the same as the polynomial of crc32c* instruction,
        put that instruction.  crc32c uses iSCSI polynomial.  */
     if (TARGET_CRC32 && INTVAL (operands[3]) == 0x1EDC6F41
-	&& <ALLX:MODE>mode == SImode)
+	&& <ALLI_2:MODE>mode == SImode
+	&& <ALLI:MODE>mode != DImode)
       emit_insn (gen_aarch64_crc32c<ALLI:crc_data_type> (operands[0],
 							 operands[1],
 							 operands[2]));
     /* If the polynomial is the same as the polynomial of crc32* instruction,
 	put that instruction.  crc32 uses HDLC etc.  polynomial.  */
     else if (TARGET_CRC32 && INTVAL (operands[3]) == 0x04C11DB7
-	     && <ALLX:MODE>mode == SImode)
+	     && <ALLI_2:MODE>mode == SImode
+	     && <ALLI:MODE>mode != DImode)
       emit_insn (gen_aarch64_crc32<ALLI:crc_data_type> (operands[0],
 							operands[1],
 							operands[2]));
-    else if (TARGET_AES && <ALLI:sizen> <= <ALLX:sizen>)
-      aarch64_expand_reversed_crc_using_pmull (<ALLX:MODE>mode,
+    else if (TARGET_AES && <ALLI:sizen> <= <ALLI_2:sizen>)
+      aarch64_expand_reversed_crc_using_pmull (<ALLI_2:MODE>mode,
 					       <ALLI:MODE>mode,
 					       operands);
     else
@@ -5097,18 +5099,18 @@
 )
 
 ;; Bit-forward CRC
-(define_expand "crc<ALLI:mode><ALLX:mode>4"
+(define_expand "crc<ALLI:mode><ALLI_2:mode>4"
   [;; return value (calculated CRC)
-   (match_operand:ALLX 0 "register_operand" "=r")
+   (match_operand:ALLI_2 0 "register_operand" "=r")
    ;; initial CRC
-   (match_operand:ALLX 1 "register_operand" "r")
+   (match_operand:ALLI_2 1 "register_operand" "r")
    ;; data
-   (match_operand:ALLI 2 "register_operand" "r")
+   (match_operand:ALLI   2 "register_operand" "r")
    ;; polynomial without leading 1
-   (match_operand:ALLX 3 "const_int_operand")]
-  "TARGET_AES && <ALLI:sizen> <= <ALLX:sizen>"
+   (match_operand:ALLI_2 3 "const_int_operand")]
+  "TARGET_AES && <ALLI:sizen> <= <ALLI_2:sizen>"
   {
-    aarch64_expand_crc_using_pmull (<ALLX:MODE>mode, <ALLI:MODE>mode,
+    aarch64_expand_crc_using_pmull (<ALLI_2:MODE>mode, <ALLI:MODE>mode,
 				    operands);
     DONE;
   }
@@ -7585,10 +7587,11 @@
 
 ;; Convert between fixed-point and floating-point (scalar modes)
 
-(define_insn "<FCVT_F2FIXED:fcvt_fixed_insn><GPF:mode>3"
+(define_insn "@fcvt<FCVT_F2FIXED:fcvt_fixed_suffix><GPF:mode>3"
   [(set (match_operand:<GPF:FCVT_TARGET> 0 "register_operand")
-	(unspec:<GPF:FCVT_TARGET> [(match_operand:GPF 1 "register_operand")
-				   (match_operand:SI 2 "immediate_operand")]
+	(unspec:<GPF:FCVT_TARGET>
+	  [(match_operand:GPF 1 "register_operand")
+	   (match_operand:SI 2 "immediate_operand")]
 	 FCVT_F2FIXED))]
   ""
   {@ [ cons: =0 , 1 , 2 ; attrs: type                 , arch  ]
@@ -7597,10 +7600,11 @@
   }
 )
 
-(define_insn "<FCVT_FIXED2F:fcvt_fixed_insn><GPI:mode>3"
+(define_insn "@<FCVT_FIXED2F:fcvt_fixed_prefix>cvtf<GPI:mode>3"
   [(set (match_operand:<GPI:FCVT_TARGET> 0 "register_operand")
-	(unspec:<GPI:FCVT_TARGET> [(match_operand:GPI 1 "register_operand")
-				   (match_operand:SI 2 "immediate_operand")]
+	(unspec:<GPI:FCVT_TARGET>
+	  [(match_operand:GPI 1 "register_operand")
+	   (match_operand:SI 2 "immediate_operand")]
 	 FCVT_FIXED2F))]
   ""
   {@ [ cons: =0 , 1 , 2 ; attrs: type                 , arch  ]

@@ -435,12 +435,12 @@ struct gcn_image_desc
   const unsigned global_variable_count;
 };
 
-/* Enum values corresponding to the the ELF architecture codes.
-   Only 'special' values are actually referenced in this file, but having them
-   all may aid debugging.  */
+/* Enum values corresponding to the the ELF architecture codes.  */
 
 typedef enum {
   EF_AMDGPU_MACH_UNSUPPORTED = -1,
+  /* No generic ISA; see 'GENERIC NAME' in '[...]/gcn-devices.def'.  */
+  EF_AMDGPU_MACH_AMDGCN_NONE = 0,
 #define GCN_DEVICE(name, NAME, ELF, ...) \
   EF_AMDGPU_MACH_AMDGCN_ ## NAME = ELF,
 #include "../../gcc/config/gcn/gcn-devices.def"
@@ -1006,7 +1006,8 @@ dump_hsa_agent_info (hsa_agent_t agent, void *data __attribute__((unused)))
 
   uint32_t cu_count;
   status = hsa_fns.hsa_agent_get_info_fn
-    (agent, HSA_AMD_AGENT_INFO_COMPUTE_UNIT_COUNT, &cu_count);
+    (agent,
+     (hsa_agent_info_t) HSA_AMD_AGENT_INFO_COMPUTE_UNIT_COUNT, &cu_count);
   if (status == HSA_STATUS_SUCCESS)
     GCN_DEBUG ("HSA_AMD_AGENT_INFO_COMPUTE_UNIT_COUNT: %u\n", cu_count);
   else
@@ -1231,7 +1232,7 @@ get_executable_symbol_name (hsa_executable_symbol_t symbol)
       return NULL;
     }
 
-  res = GOMP_PLUGIN_malloc (len + 1);
+  res = (char *) GOMP_PLUGIN_malloc (len + 1);
 
   const hsa_executable_symbol_info_t info_name
     = HSA_EXECUTABLE_SYMBOL_INFO_NAME;
@@ -1257,7 +1258,8 @@ get_cu_count (struct agent_info *agent)
 {
   uint32_t cu_count;
   hsa_status_t status = hsa_fns.hsa_agent_get_info_fn
-    (agent->id, HSA_AMD_AGENT_INFO_COMPUTE_UNIT_COUNT, &cu_count);
+    (agent->id,
+     (hsa_agent_info_t) HSA_AMD_AGENT_INFO_COMPUTE_UNIT_COUNT, &cu_count);
   if (status == HSA_STATUS_SUCCESS)
     return cu_count;
   else
@@ -1486,11 +1488,13 @@ static bool
 init_hsa_runtime_functions (void)
 {
 #define DLSYM_FN(function) \
-  hsa_fns.function##_fn = dlsym (handle, #function); \
+  hsa_fns.function##_fn \
+    = (__typeof (hsa_fns.function##_fn)) dlsym (handle, #function); \
   if (hsa_fns.function##_fn == NULL) \
     GOMP_PLUGIN_fatal ("'%s' is missing '%s'", hsa_runtime_lib, #function);
 #define DLSYM_OPT_FN(function) \
-  hsa_fns.function##_fn = dlsym (handle, #function);
+  hsa_fns.function##_fn \
+    = (__typeof (hsa_fns.function##_fn)) dlsym (handle, #function);
 
   void *handle = dlopen (hsa_runtime_lib, RTLD_LAZY);
   if (handle == NULL)
@@ -1658,9 +1662,8 @@ init_hsa_context (bool probe)
     return hsa_error ("GCN GPU devices could not be enumerated", status);
   GCN_DEBUG ("There are %i GCN GPU devices.\n", hsa_context.agent_count);
 
-  hsa_context.agents
-    = GOMP_PLUGIN_malloc_cleared (hsa_context.agent_count
-				  * sizeof (struct agent_info));
+  hsa_context.agents = (struct agent_info *) GOMP_PLUGIN_malloc_cleared
+    (hsa_context.agent_count * sizeof (struct agent_info));
   status = hsa_fns.hsa_iterate_agents_fn (assign_agent_ids, &agent_index);
   if (status != HSA_STATUS_SUCCESS)
     return hsa_error ("Scanning compute agents failed", status);
@@ -1810,8 +1813,8 @@ isa_name (int isa) {
 
 static gcn_isa
 isa_code(const char *isa) {
-#define GCN_DEVICE(name, NAME, ELF, ...) \
-  if (!strcmp (isa, #name)) return ELF;
+#define GCN_DEVICE(name, NAME, ...) \
+  if (!strcmp (isa, #name)) return EF_AMDGPU_MACH_AMDGCN_ ## NAME;
 #include "../../gcc/config/gcn/gcn-devices.def"
 
   return EF_AMDGPU_MACH_UNSUPPORTED;
@@ -1824,13 +1827,12 @@ static gcn_isa
 generic_isa_code (int isa) {
   switch(isa)
     {
-#define EF_AMDGPU_MACH_AMDGCN_NONE 0
 #define GCN_DEVICE(name, NAME, ELF, GCCISA, XNACK, SRAM, WAVE64, CUMODE, \
 		   VGPRS, CO, ARCH, GENERIC_ISA, ...) \
     case ELF: return EF_AMDGPU_MACH_AMDGCN_ ## GENERIC_ISA;
 #include "../../gcc/config/gcn/gcn-devices.def"
     }
-  return 0;
+  return EF_AMDGPU_MACH_AMDGCN_NONE;
 }
 
 /* CDNA2 devices have twice as many VGPRs compared to older devices.  */
@@ -1996,7 +1998,7 @@ allocate_session_kernargs (struct gomp_offload_session *session,
 	GOMP_PLUGIN_fatal ("Could not allocate cache node for kernel arguments");
     }
 
-  return session->kernarg_cache_node->allocation;
+  return (struct kernargs *) session->kernarg_cache_node->allocation;
 }
 
 void **
@@ -2073,7 +2075,7 @@ configure_ephemeral_memories (struct kernel_info *kernel,
 	  GOMP_PLUGIN_error ("Could not lock a GCN agent program mutex");
 	  return;
 	}
-      item = malloc (sizeof (*item));
+      item = (struct ephemeral_memories_list *) malloc (sizeof (*item));
       item->size = size;
       item->next = NULL;
       *next_ptr = item;
@@ -2335,7 +2337,10 @@ console_output (struct kernel_info *kernel, struct kernargs *kernargs,
   unsigned int i;
   for (i = from; i < to; i++)
     {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic warning "-Wc++-compat"
       struct printf_data *data = &kernargs->output_data.queue[i%limit];
+#pragma GCC diagnostic pop
 
       if (!data->written && !final)
 	break;
@@ -2385,7 +2390,7 @@ init_kernel_properties (struct kernel_info *kernel)
   hsa_status_t status;
   struct agent_info *agent = kernel->agent;
   hsa_executable_symbol_t kernel_symbol;
-  char *buf = alloca (strlen (kernel->name) + 4);
+  char *buf = (char *) alloca (strlen (kernel->name) + 4);
   sprintf (buf, "%s.kd", kernel->name);
   status = hsa_fns.hsa_executable_get_symbol_fn (agent->executable, NULL,
 						 buf, agent->id,
@@ -2561,7 +2566,8 @@ run_kernel (struct gomp_offload_session *session,
 					     packet->grid_size_x,
 					     kla->wdims[0]);
 
-  struct kernargs *kernargs = session->kernarg_cache_node->allocation;
+  struct kernargs *kernargs
+    = (struct kernargs *) session->kernarg_cache_node->allocation;
   packet->kernarg_address = kernargs;
 
   if (kla->ndim >= 2)
@@ -2827,8 +2833,7 @@ create_and_finalize_hsa_program (struct agent_info *agent)
     }
 
   /* Load any GCN modules.  */
-  struct module_info *module = agent->module;
-  if (module)
+  if (struct module_info *module = agent->module)
     {
       Elf64_Ehdr *image = (Elf64_Ehdr *)module->image_desc->gcn_image->image;
 
@@ -3059,7 +3064,7 @@ execute_queue_entry (struct goacc_asyncqueue *aq, int index)
 static void *
 drain_queue (void *thread_arg)
 {
-  struct goacc_asyncqueue *aq = thread_arg;
+  struct goacc_asyncqueue *aq = (struct goacc_asyncqueue *) thread_arg;
 
   if (DRAIN_QUEUE_SYNCHRONOUS_P)
     {
@@ -3382,7 +3387,7 @@ hsa_memory_copy_wrapper (void *dst, const void *src, size_t len)
   GCN_WARNING ("Read-only data transfer bug workaround triggered for "
 	       "[%p:+%d]\n", (void *) src, (int) len);
 
-  void *src_copy = malloc (len);
+  void *src_copy = (void *) malloc (len);
   memcpy (src_copy, src, len);
   status = hsa_fns.hsa_memory_copy_fn (dst, (const void *) src_copy, len);
   free (src_copy);
@@ -3746,9 +3751,9 @@ GOMP_OFFLOAD_get_uid (int ord)
   struct agent_info *agent = get_agent_info (ord);
 
   /* HSA documentation states: maximally 21 characters including NUL.  */
-  str = GOMP_PLUGIN_malloc (21 * sizeof (char));
-  status = hsa_fns.hsa_agent_get_info_fn (agent->id, HSA_AMD_AGENT_INFO_UUID,
-					  str);
+  str = (char *) GOMP_PLUGIN_malloc (21 * sizeof (char));
+  status = hsa_fns.hsa_agent_get_info_fn
+    (agent->id, (hsa_agent_info_t) HSA_AMD_AGENT_INFO_UUID, str);
   if (status != HSA_STATUS_SUCCESS)
     {
       free (str);
@@ -3775,10 +3780,10 @@ GOMP_OFFLOAD_get_numa_node (int ord)
 
   agent->numa_node = -1;
 
-  status = hsa_fns.hsa_agent_get_info_fn (agent->id, HSA_AMD_AGENT_INFO_DOMAIN,
-					  &domain);
-  status2 = hsa_fns.hsa_agent_get_info_fn (agent->id, HSA_AMD_AGENT_INFO_BDFID,
-					   &bdfid);
+  status = hsa_fns.hsa_agent_get_info_fn
+    (agent->id, (hsa_agent_info_t) HSA_AMD_AGENT_INFO_DOMAIN, &domain);
+  status2 = hsa_fns.hsa_agent_get_info_fn
+    (agent->id, (hsa_agent_info_t) HSA_AMD_AGENT_INFO_BDFID, &bdfid);
   if (status != HSA_STATUS_SUCCESS || status2 != HSA_STATUS_SUCCESS)
     return -1;
 
@@ -3953,7 +3958,7 @@ GOMP_OFFLOAD_get_dev_caps (int n)
 
 /* Identify as GCN accelerator.  */
 
-int
+enum offload_target_type
 GOMP_OFFLOAD_get_type (void)
 {
   return OFFLOAD_TARGET_TYPE_GCN;
@@ -4147,8 +4152,8 @@ GOMP_OFFLOAD_load_image (int ord, unsigned version, const void *target_data,
   GCN_DEBUG ("Encountered %d indirect functions in an image\n", ind_func_count);
   GCN_DEBUG ("Encountered %u global variables in an image\n", var_count);
   GCN_DEBUG ("Expect %d other variables in an image\n", other_count);
-  pair = GOMP_PLUGIN_malloc ((kernel_count + var_count + other_count - 2)
-			     * sizeof (struct addr_pair));
+  pair = (struct addr_pair *) GOMP_PLUGIN_malloc
+    ((kernel_count + var_count + other_count - 2) * sizeof (struct addr_pair));
   *target_table = pair;
   module = (struct module_info *)
     GOMP_PLUGIN_malloc_cleared (sizeof (struct module_info)
@@ -4414,7 +4419,8 @@ GOMP_OFFLOAD_load_image (int ord, unsigned version, const void *target_data,
 	 &fn_table_addr);
       if (status != HSA_STATUS_SUCCESS)
 	hsa_fatal ("Could not extract a variable from its symbol", status);
-      *rev_fn_table = GOMP_PLUGIN_malloc (kernel_count * sizeof (uint64_t));
+      *rev_fn_table
+	= (uint64_t *) GOMP_PLUGIN_malloc (kernel_count * sizeof (uint64_t));
       GOMP_OFFLOAD_dev2host (agent->device_id, *rev_fn_table,
 			     (void*) fn_table_addr,
 			     kernel_count * sizeof (uint64_t));
@@ -5040,7 +5046,8 @@ init_hip_runtime_functions (void)
     return false;
 
 #define DLSYM_OPT_FN(function) \
-  hip_fns.function##_fn = dlsym (handle, #function)
+  hip_fns.function##_fn \
+    = (__typeof (hip_fns.function##_fn)) dlsym (handle, #function)
 
   DLSYM_OPT_FN (hipStreamCreate);
   DLSYM_OPT_FN (hipStreamDestroy);
@@ -5110,9 +5117,9 @@ GOMP_OFFLOAD_memset (int ord, void *ptr, int val, size_t count)
     {
       void *data;
       if (before > alloca_size)
-	data = malloc (before * sizeof (uint8_t));
+	data = (void *) malloc (before * sizeof (uint8_t));
       else
-	data = alloca (before * sizeof (uint8_t));
+	data = (void *) alloca (before * sizeof (uint8_t));
       memset (data, val, before);
       status = hsa_fns.hsa_memory_copy_fn (ptr, data, before);
       if (before > alloca_size)
@@ -5127,7 +5134,8 @@ GOMP_OFFLOAD_memset (int ord, void *ptr, int val, size_t count)
 
   ptr += before;
 
-  uint32_t values = v8 | (v8 << 8) | (v8 << 16) | (v8 << 24);
+  uint32_t values;
+  values = v8 | (v8 << 8) | (v8 << 16) | (v8 << 24);
   status = hsa_fns.hsa_amd_memory_fill_fn (ptr, values, count / 4);
   if (tail && status == HSA_STATUS_SUCCESS)
     {
@@ -5767,7 +5775,8 @@ GOMP_OFFLOAD_openacc_async_construct (int device)
 
   pthread_mutex_lock (&agent->async_queues_mutex);
 
-  struct goacc_asyncqueue *aq = GOMP_PLUGIN_malloc (sizeof (*aq));
+  struct goacc_asyncqueue *aq
+    = (struct goacc_asyncqueue *) GOMP_PLUGIN_malloc (sizeof (*aq));
   aq->agent = get_agent_info (device);
   aq->prev = NULL;
   aq->next = agent->async_queues;
@@ -5849,7 +5858,8 @@ GOMP_OFFLOAD_openacc_async_destruct (struct goacc_asyncqueue *aq)
       GOMP_PLUGIN_error ("Failed to destroy a GCN async queue cond");
       goto fail;
     }
-  hsa_status_t status = hsa_fns.hsa_queue_destroy_fn (aq->hsa_queue);
+  hsa_status_t status;
+  status = hsa_fns.hsa_queue_destroy_fn (aq->hsa_queue);
   if (status != HSA_STATUS_SUCCESS)
     {
       hsa_error ("Error destroying command queue", status);
@@ -5992,7 +6002,7 @@ void *
 GOMP_OFFLOAD_openacc_create_thread_data (int ord __attribute__((unused)))
 {
   struct gcn_thread *thread_data
-    = GOMP_PLUGIN_malloc (sizeof (struct gcn_thread));
+    = (struct gcn_thread *) GOMP_PLUGIN_malloc (sizeof (struct gcn_thread));
 
   thread_data->async = GOMP_ASYNC_SYNC;
 

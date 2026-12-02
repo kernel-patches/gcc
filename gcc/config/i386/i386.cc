@@ -2284,7 +2284,8 @@ enum psabi_change
   PSABI_COMPLEX_FLOAT_MEMBER = 1 << 1,
   PSABI_FLEXIBLE_ARRAY_STRUCT = 1 << 2,
   PSABI_ZERO_WIDTH_BITFIELD = 1 << 3,
-  PSABI_UNALIGNED_MEMBER = 1 << 4
+  PSABI_ZERO_WIDTH_BITFIELD_UNION = 1 << 4,
+  PSABI_UNALIGNED_MEMBER = 1 << 5
 };
 
 /* State of the classification, shared by all recursive calls.  */
@@ -2601,6 +2602,13 @@ classify_argument (machine_mode mode, const_tree type,
 		  tree field_type = TREE_TYPE (field);
 
 		  if (field_type == error_mark_node)
+		    continue;
+
+		  /* A zero-width bit-field occupies no storage.  */
+		  if (DECL_BIT_FIELD (field)
+		      && integer_zerop (DECL_SIZE (field))
+		      && psabi_new_behavior_p
+			 (state, PSABI_ZERO_WIDTH_BITFIELD_UNION))
 		    continue;
 
 		  /* Members of a packed union can be misaligned.  */
@@ -2925,6 +2933,12 @@ inform_psabi_change (unsigned int change)
 		"the ABI of passing C structures with zero-width bit-fields"
 		" has changed in GCC %{12.1%}", url);
       }
+      break;
+
+    case PSABI_ZERO_WIDTH_BITFIELD_UNION:
+      inform (input_location,
+	      "the ABI of passing unions with zero-width bit-fields"
+	      " has changed in GCC 17.1");
       break;
 
     case PSABI_UNALIGNED_MEMBER:
@@ -24276,6 +24290,32 @@ ix86_rtx_costs (rtx x, machine_mode mode, int outer_code_i, int opno,
 	    }
 	  return true;
 
+	case UNSPEC_SSE_MOVCC:
+	  {
+	    /* (op2 & op1) | (~op2 & op0), see ix86_expand_sse_movcc.  */
+	    rtx op_false = XVECEXP (x, 0, 0);
+	    rtx op_true = XVECEXP (x, 0, 1);
+	    rtx mask = XVECEXP (x, 0, 2);
+	    int ninsns = 3;
+	    /* A comparison of the two arms is a min or max, a zero arm
+	       leaves a single and or andnot, and two constant arms an and
+	       and an xor; see ix86_expand_sse_movcc_logic.  */
+	    if (COMPARISON_P (mask)
+		|| op_false == CONST0_RTX (mode)
+		|| op_true == CONST0_RTX (mode))
+	      ninsns = 1;
+	    else if (CONST_VECTOR_P (op_false) && CONST_VECTOR_P (op_true))
+	      ninsns = 2;
+	    *total = ninsns * ix86_vec_cost (mode, cost->sse_op);
+	    if (!REG_P (op_false) && op_false != CONST0_RTX (mode))
+	      *total += rtx_cost (op_false, mode, code, 0, speed);
+	    if (!REG_P (op_true) && op_true != CONST0_RTX (mode))
+	      *total += rtx_cost (op_true, mode, code, 1, speed);
+	    if (!REG_P (mask) && !COMPARISON_P (mask))
+	      *total += rtx_cost (mask, mode, code, 2, speed);
+	    return true;
+	  }
+
 	case UNSPEC_MOVMSK:
 	  *total = cost->sse_op;
 	  return true;
@@ -27111,6 +27151,63 @@ ix86_max_noce_ifcvt_seq_cost (edge e)
 	 * ix86_tune_cost->br_mispredict_scale;
 }
 
+/* Return true if INSN sets a register to an UNSPEC_SSE_MOVCC with a
+   register mask, i.e. one split by *sse_movcc_logic<mode>.  After combine
+   the mask can also be a comparison of the arms, which is a min or max.  */
+
+static bool
+ix86_sse_movcc_insn_p (rtx_insn *insn)
+{
+  rtx set = single_set (insn);
+  return (set
+	  && GET_CODE (SET_SRC (set)) == UNSPEC
+	  && XINT (SET_SRC (set), 1) == UNSPEC_SSE_MOVCC
+	  && register_operand (XVECEXP (SET_SRC (set), 0, 2),
+			       GET_MODE (SET_SRC (set))));
+}
+
+/* If SEQ contains an insn for which ix86_sse_movcc_insn_p is true, return
+   a copy of SEQ with each such insn replaced by its split form, see
+   ix86_expand_sse_movcc_logic.  Return NULL otherwise.  The copy is only
+   used for costing.  */
+
+static rtx_insn *
+ix86_split_sse_movcc_for_cost (rtx_insn *seq)
+{
+  bool found = false;
+  for (rtx_insn *insn = seq; insn; insn = NEXT_INSN (insn))
+    {
+      if (!NONDEBUG_INSN_P (insn))
+	continue;
+      if (ix86_sse_movcc_insn_p (insn))
+	{
+	  found = true;
+	  break;
+	}
+    }
+  if (!found)
+    return NULL;
+
+  start_sequence ();
+  for (rtx_insn *insn = seq; insn; insn = NEXT_INSN (insn))
+    {
+      if (!NONDEBUG_INSN_P (insn))
+	continue;
+      if (ix86_sse_movcc_insn_p (insn))
+	{
+	  rtx set = single_set (insn);
+	  rtx src = SET_SRC (set);
+	  /* (unspec [op_false op_true mask] UNSPEC_SSE_MOVCC).  */
+	  ix86_expand_sse_movcc_logic (SET_DEST (set), XVECEXP (src, 0, 2),
+				       XVECEXP (src, 0, 1),
+				       XVECEXP (src, 0, 0));
+	}
+      else
+	emit_insn (copy_rtx (PATTERN (insn)));
+    }
+  return end_sequence ();
+}
+
 /* Return true if SEQ is a good candidate as a replacement for the
    if-convertible sequence described in IF_INFO.  */
 
@@ -27145,21 +27242,16 @@ ix86_noce_conversion_profitable_p (rtx_insn *seq, struct noce_if_info *if_info)
 	}
     }
 
-  /* W/o TARGET_SSE4_1, it takes 3 instructions (pand, pandn and por)
-     for movdfcc/movsfcc, and could possibly fail cost comparison.
-     Increase branch cost will hurt performance for other modes, so
-     specially add some preference for floating point ifcvt.  */
-  if (!TARGET_SSE4_1 && if_info->x
-      && GET_MODE_CLASS (GET_MODE (if_info->x)) == MODE_FLOAT
-      && if_info->speed_p)
-    {
-      unsigned cost = seq_cost (seq, true);
-
-      if (cost <= if_info->original_cost)
-	return true;
-
-      return cost <= (if_info->max_seq_cost + COSTS_N_INSNS (2));
-    }
+  /* The parallel cost model in default_noce_conversion_profitable_p only
+     handles sequences whose insns each cost COSTS_N_INSNS (1), and falls
+     back to the serial cost otherwise.  An UNSPEC_SSE_MOVCC costs three
+     insns, since it is split into (mask & a) | (~mask & b) after combine.
+     Cost a throw-away copy of SEQ with each of them split instead, which
+     is more accurate: the and and andnot are independent and can issue
+     in parallel.  The parallel model is only used for speed.  */
+  if (if_info->speed_p)
+    if (rtx_insn *split_seq = ix86_split_sse_movcc_for_cost (seq))
+      seq = split_seq;
 
   return default_noce_conversion_profitable_p (seq, if_info);
 }
@@ -30127,6 +30219,7 @@ ix86_unspec_may_trap_p (const_rtx x, unsigned flags)
       /* Data movement and shuffles: SDM "SIMD Floating-Point Exceptions:
 	 None".  */
       case UNSPEC_BLENDV:
+      case UNSPEC_SSE_MOVCC:
       case UNSPEC_INSERTPS:
       case UNSPEC_VPERMIL:
       case UNSPEC_VPERMIL2:

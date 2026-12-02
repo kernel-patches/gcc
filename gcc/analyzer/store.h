@@ -573,10 +573,9 @@ struct byte_range
 };
 
 /* All of the bindings within a store for regions that share the same
-   base region.
+   cluster region.
 
    Invariants:
-   - the region must be a base region
    - region->tracked_p () must be true
    - region->symbolic_for_unknown_ptr_p () must be false (we must not be
      dereferencing an UNKNOWN ptr).  */
@@ -587,7 +586,7 @@ public:
   friend class store;
 
   binding_cluster (symbolic::node_manager &node_mgr,
-		   const region *base_region,
+		   const cluster_region &cluster_reg,
 		   const symbolic::bit_contents &contents);
   binding_cluster (const binding_cluster &other);
   binding_cluster& operator=(const binding_cluster &other);
@@ -602,7 +601,8 @@ public:
 
   bool symbolic_p () const;
 
-  const region *get_base_region () const { return m_base_region; }
+  const cluster_region &
+  get_region () const { return m_cluster_reg; }
 
   void dump () const;
 
@@ -682,7 +682,7 @@ public:
 private:
   symbolic::node_manager &m_node_mgr;
 
-  const region *m_base_region;
+  const cluster_region &m_cluster_reg;
 
   const symbolic::bit_contents *m_contents;
 
@@ -766,7 +766,6 @@ public:
 		       region_model_manager &rmm);
   void purge_region (const region *reg);
   void mark_region_as_unknown (const region *reg,
-			       baseline_state bs,
 			       uncertainty_t *uncertainty,
 			       const region_model &model);
   void purge_state_involving (const symbolic::node &node);

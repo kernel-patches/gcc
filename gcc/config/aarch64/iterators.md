@@ -47,6 +47,9 @@
 ;; Iterator for all integer modes (up to 64-bit)
 (define_mode_iterator ALLI [QI HI SI DI])
 
+;; Iterator for all integer modes (up to 64-bit) duplicated
+(define_mode_iterator ALLI_2 [QI HI SI DI])
+
 ;; Iterator for all integer modes (up to 128-bit)
 (define_mode_iterator ALLI_TI [QI HI SI DI TI])
 
@@ -101,10 +104,6 @@
 ;; Advanced SIMD and scalar, 64 & 128-bit container: all Advanced SIMD
 ;; integer modes; 64-bit scalar integer mode.
 (define_mode_iterator VSDQ_I_DI [V8QI V16QI V4HI V8HI V2SI V4SI V2DI DI])
-
-;; Advanced SIMD and scalar, 64 & 128-bit container; 8 and 16-bit scalar
-;; integer modes.
-(define_mode_iterator VSDQ_I_QI_HI [VDQ_I HI QI])
 
 ;; Double vector modes.
 (define_mode_iterator VD [V8QI V4HI V4HF V2SI V2SF V4BF])
@@ -4945,6 +4944,12 @@
 				  (UNSPEC_UCVTF "ucvtf")
 				  (UNSPEC_FCVTZS "fcvtzs")
 				  (UNSPEC_FCVTZU "fcvtzu")])
+
+(define_int_attr fcvt_fixed_suffix [(UNSPEC_FCVTZS "zs")
+				    (UNSPEC_FCVTZU "zu")])
+
+(define_int_attr fcvt_fixed_prefix [(UNSPEC_SCVTF "s")
+				    (UNSPEC_UCVTF "u")])
 
 ;; Pointer authentication mnemonic prefix.
 (define_int_attr pauth_mnem_prefix [(UNSPEC_PACIASP "pacia")

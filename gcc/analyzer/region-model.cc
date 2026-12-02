@@ -50,6 +50,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "ipa-utils.h"
 #include "gimple-iterator.h"
 #include "gimple-fold.h"
+#include "attr-fnspec.h"
 
 #include "diagnostics/markup.h"
 #include "text-art/tree-widget.h"
@@ -2255,6 +2256,21 @@ region_model::on_call_pre (const gcall &call, region_model_context *ctxt)
   if (callee_fndecl_flags & (ECF_CONST | ECF_PURE))
     return false; /* No side effects.  */
 
+  attr_fnspec fnspec = gimple_call_fnspec (&call);
+  if (fnspec.known_p () && fnspec.errno_maybe_written_p ())
+    {
+      bool args_written = false;
+      for (unsigned i = 0; i < gimple_call_num_args (&call); i++)
+	if (POINTER_TYPE_P (TREE_TYPE (gimple_call_arg (&call, i)))
+	    && (!fnspec.arg_specified_p (i) || fnspec.arg_maybe_written_p (i)))
+	  args_written = true;
+      if (!args_written)
+	{
+	  mark_region_as_conjured (*m_mgr->get_errno_region (), call, ctxt);
+	  return false; /* No side effects other than on errno.  */
+	}
+    }
+
   if (fndecl_built_in_p (callee_fndecl))
     return true; /* Unknown side effects.  */
 
@@ -3394,7 +3410,7 @@ check_memory_range_access (const symbolic::memory_range &mem_range,
     return false;
 
   bool oob_access_detected = false;
-  check_memory_range_for_taint (mem_range, dir, ctxt);
+  check_memory_range_for_taint (mem_range, ctxt);
   if (!check_memory_range_bounds (mem_range, dir, sval_hint, ctxt))
     oob_access_detected = true;
 
@@ -3678,7 +3694,16 @@ public:
     equiv_class_id id = equiv_class_id::null ();
     if (m_cm->get_equiv_class_by_svalue (sval, &id))
       if (tree cst = id.get_obj (*m_cm).get_any_constant ())
-	check_constant (cst, sval);
+	{
+	  check_constant (cst, sval);
+	  return;
+	}
+
+    tree type = sval->get_type ();
+    if (type && INTEGRAL_TYPE_P (type))
+      if (tree cst = m_cm->get_any_constant_for_bit_vector
+		       (sval->get_bit_vector ()))
+	check_constant (fold_convert (type, cst), sval);
   }
 
 private:
@@ -4396,8 +4421,7 @@ void
 region_model::mark_region_as_unknown (const region *reg,
 				      uncertainty_t *uncertainty)
 {
-  m_store.mark_region_as_unknown (reg, get_baseline_state (),
-				  uncertainty, *this);
+  m_store.mark_region_as_unknown (reg, uncertainty, *this);
 }
 
 /* Conjure a new new bit_contents for the effect of STMT on BASE_REG
@@ -4684,11 +4708,12 @@ region_model::eval_condition (const svalue *lhs,
   tree rhs_type = rhs->get_type ();
   if (lhs_type && rhs_type)
   {
+    const bool types_match_p = types_compatible_p (lhs_type, rhs_type);
     const unaryop_svalue *lhs_un_op = dyn_cast <const unaryop_svalue *> (lhs);
     const unaryop_svalue *rhs_un_op = dyn_cast <const unaryop_svalue *> (rhs);
     if (lhs_un_op && CONVERT_EXPR_CODE_P (lhs_un_op->get_op ())
 	&& rhs_un_op && CONVERT_EXPR_CODE_P (rhs_un_op->get_op ())
-	&& lhs_type == rhs_type
+	&& types_match_p
 	&& (can_recurse_eval_condition_p (lhs_un_op)
 	    || can_recurse_eval_condition_p (rhs_un_op)))
       {
@@ -4699,7 +4724,7 @@ region_model::eval_condition (const svalue *lhs,
 	  return res;
       }
     else if (lhs_un_op && CONVERT_EXPR_CODE_P (lhs_un_op->get_op ())
-	     && lhs_type == rhs_type
+	     && types_match_p
 	     && can_recurse_eval_condition_p (lhs_un_op))
       {
 	tristate res = eval_condition (lhs_un_op->get_arg (), op, rhs);
@@ -4707,7 +4732,7 @@ region_model::eval_condition (const svalue *lhs,
 	  return res;
       }
     else if (rhs_un_op && CONVERT_EXPR_CODE_P (rhs_un_op->get_op ())
-	     && lhs_type == rhs_type
+	     && types_match_p
 	     && can_recurse_eval_condition_p (rhs_un_op))
       {
 	tristate res = eval_condition (lhs, op, rhs_un_op->get_arg ());

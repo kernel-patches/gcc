@@ -422,6 +422,23 @@ get_field_at_bit_offset (tree record_type, concrete_bit_offset bit_offset)
   return last_field;
 }
 
+/* Return true if REG_TYPE and TYPE are integral types of the same
+   width and RANGE covers all of it, so that the bits can simply be
+   reinterpreted as TYPE (e.g. "long" as "unsigned int" on ILP32
+   targets).  */
+
+static bool
+same_width_integral_view_p (tree reg_type, tree type,
+			    const concrete_bit_range &range)
+{
+  return (reg_type
+	  && type
+	  && INTEGRAL_TYPE_P (reg_type)
+	  && INTEGRAL_TYPE_P (type)
+	  && TYPE_PRECISION (reg_type) == TYPE_PRECISION (type)
+	  && range.get_size () == concrete_bit_size (TYPE_PRECISION (type)));
+}
+
 /* Populate *OUT with descendent regions of type TYPE that match
    RELATIVE_BIT_RANGE within this region.
    If TYPE is null, then don't check for matching types, just bit ranges.  */
@@ -436,11 +453,6 @@ region::get_subregions_for_bit_range (region_model_manager *mgr,
     return;
   if (relative_bit_range.get_start_offset () == 0_bits)
     {
-      if (type && types_compatible_p (get_type (), type))
-	{
-	  out->safe_push (this);
-	  return;
-	}
       if (type == NULL_TREE)
 	{
 	  // For the null type case, check extents of this region
@@ -452,6 +464,17 @@ region::get_subregions_for_bit_range (region_model_manager *mgr,
 		out->safe_push (this);
 		return;
 	      }
+	}
+      else if (types_compatible_p (get_type (), type))
+	{
+	  out->safe_push (this);
+	  return;
+	}
+      else if (same_width_integral_view_p (get_type (), type,
+					   relative_bit_range))
+	{
+	  out->safe_push (mgr->get_cast_region (this, type));
+	  return;
 	}
     }
   switch (TREE_CODE (get_type ()))
@@ -1093,7 +1116,7 @@ frame_region::get_region_for_local (region_model_manager *mgr,
 /* Implementation of region::dump_to_pp vfunc for memory_space_region.  */
 
 void
-memory_space_region::dump_to_pp (pretty_printer *pp, bool simple) const
+memory_space_region::dump_to_pp (pretty_printer *pp, bool) const
 {
   pp_string (pp, get_dump_name (get_memory_space ()));
 }
@@ -1277,11 +1300,21 @@ symbolic_region::symbolic_region (symbolic::node::id_t id,
 				  const region &parent,
 				  const svalue *sval_ptr)
 : cluster_region (complexity::from_pair (&parent, sval_ptr), id, parent,
+		  calc_memory_space (parent, *sval_ptr),
 		  (sval_ptr->get_type ()
 		   ? TREE_TYPE (sval_ptr->get_type ())
 		   : NULL_TREE)),
   m_sval_ptr (sval_ptr)
 {
+}
+
+memory_space
+symbolic_region::calc_memory_space (const region &parent,
+				    const svalue &sval_ptr)
+{
+  if (auto *sym_ptr = sval_ptr.maybe_get_symbolic_pointer ())
+    return sym_ptr->get_base_region ().get_memory_space ();
+  return parent.get_memory_space ();
 }
 
 /* Implementation of region::accept vfunc for symbolic_region.  */
@@ -2320,7 +2353,10 @@ const symbolic_byte_size *
 bit_range_region::
 maybe_get_byte_size (symbolic::scalar_manager<concrete_byte_size> &byte_mgr) const
 {
-  gcc_unreachable ();
+  concrete_byte_size conc_byte_size;
+  if (!maybe_bytes_from_bits (m_bits.get_size (), &conc_byte_size))
+    return nullptr;
+  return &byte_mgr.get_concrete (conc_byte_size);
 }
 
 /* Implementation of region::get_bit_size vfunc for bit_range_region.  */
@@ -2345,7 +2381,11 @@ const region::symbolic_byte_count *
 bit_range_region::
 maybe_get_byte_offset_relative_to_parent (region_model_manager &mgr) const
 {
-  gcc_unreachable ();
+  concrete_byte_offset conc_byte_offset;
+  if (!maybe_bytes_from_bits (m_bits.get_start_offset (), &conc_byte_offset))
+    return nullptr;
+  auto &byte_mgr = mgr.get_node_manager ().get_scalars ().get_bytes ();
+  return &byte_mgr.get_concrete (conc_byte_offset);
 }
 
 /* class var_arg_region : public cluster_region.  */

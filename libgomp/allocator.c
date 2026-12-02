@@ -73,7 +73,8 @@ GOMP_add_alloc (void *ptr)
   if (ptr == NULL)
     return;
   fort_alloc_splay_tree_node item;
-  item = gomp_malloc (sizeof (struct splay_tree_node_s));
+  item = (fort_alloc_splay_tree_node) gomp_malloc
+    (sizeof (struct splay_tree_node_s));
   item->key.ptr = ptr;
   item->left = NULL;
   item->right = NULL;
@@ -251,7 +252,7 @@ struct omp_allocator_data
      this field unconditionally when offload is enabled.  */
   #if defined(LIBGOMP_USE_MEMKIND) || defined(LIBGOMP_USE_LIBNUMA) ||	\
     defined(LIBGOMP_OFFLOAD_HOST) || defined(LIBGOMP_OFFLOADED_ONLY)
-  unsigned int memkind : 8;
+  enum gomp_numa_memkind_kind memkind : 8;
 #endif
   /* Note: we now require __sync builtins for offload host/accelerator,
      checked during configuration. This lock should never be enabled
@@ -302,7 +303,8 @@ gomp_init_libnuma (void)
   void *handle = dlopen ("libnuma.so.1", RTLD_LAZY);
   struct gomp_libnuma_data *data;
 
-  data = calloc (1, sizeof (struct gomp_libnuma_data));
+  data = (struct gomp_libnuma_data *) calloc
+    (1, sizeof (struct gomp_libnuma_data));
   if (data == NULL)
     {
       if (handle)
@@ -364,7 +366,8 @@ gomp_init_memkind (void)
 #undef GOMP_MEMKIND_KIND
   };
 
-  data = calloc (1, sizeof (struct gomp_memkind_data));
+  data = (struct gomp_memkind_data *) calloc
+    (1, sizeof (struct gomp_memkind_data));
   if (data == NULL)
     {
       if (handle)
@@ -423,7 +426,7 @@ gomp_init_allocator_data (struct omp_allocator_data *data,
   data->alignment = 1;
   data->pool_size = ~(uintptr_t) 0;
   data->used_pool_size = 0;
-  data->fb_data = 0;
+  data->fb_data = omp_null_allocator;
   data->sync_hint = omp_atv_contended;
   data->access = omp_atv_all;
   data->fallback = omp_atv_default_mem_fb;
@@ -507,7 +510,7 @@ gomp_init_allocator_data (struct omp_allocator_data *data,
 	  }
 	break;
       case omp_atk_fb_data:
-	data->fb_data = traits[i].value;
+	data->fb_data = (omp_allocator_handle_t) traits[i].value;
 	break;
       case omp_atk_pinned:
 	switch (traits[i].value)
@@ -601,7 +604,8 @@ omp_init_allocator (omp_memspace_handle_t memspace, int ntraits,
 		    const omp_alloctrait_t traits[])
 {
   struct omp_allocator_data *data
-    = gomp_malloc (sizeof (struct omp_allocator_data));
+    = (struct omp_allocator_data *) gomp_malloc
+    (sizeof (struct omp_allocator_data));
 
   omp_allocator_handle_t ret
     = gomp_init_allocator_data (data, memspace, ntraits, traits);

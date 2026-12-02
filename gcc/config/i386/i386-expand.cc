@@ -3203,6 +3203,26 @@ ix86_expand_setcc (rtx dest, enum rtx_code code, rtx op0, rtx op1)
   emit_insn (gen_rtx_SET (dest, ret));
 }
 
+/* Emit setcc of comparison CODE of OP0 and OP1 into a fresh QImode
+   register and zero-extend it to MODE.  Return the result.  */
+static rtx
+ix86_expand_setcc_zext (rtx_code code, rtx op0, rtx op1, machine_mode mode)
+{
+  rtx res = gen_reg_rtx (QImode);
+  rtx tmp;
+
+  ix86_expand_setcc (res, code, op0, op1);
+
+  if (mode != QImode)
+    {
+      tmp = gen_reg_rtx (mode);
+      convert_move (tmp, res, 1);
+      res = tmp;
+    }
+
+  return res;
+}
+
 /* Expand floating point op0 <=> op1, i.e.
    dest = op0 == op1 ? 0 : op0 < op1 ? -1 : op0 > op1 ? 1 : -128.  */
 
@@ -3255,19 +3275,11 @@ ix86_expand_fp_spaceship (rtx dest, rtx op0, rtx op1, rtx op2)
     {
       rtx lt_tmp = NULL_RTX;
       if (GET_MODE (dest) != SImode || !TARGET_ZERO_EXTEND_WITH_AND)
-	{
-	  lt_tmp = gen_reg_rtx (QImode);
-	  ix86_expand_setcc (lt_tmp, UNLT, gen_rtx_REG (CCFPmode, FLAGS_REG),
-			     const0_rtx);
-	  if (GET_MODE (dest) != QImode)
-	    {
-	      tmp = gen_reg_rtx (GET_MODE (dest));
-	      emit_insn (gen_rtx_SET (tmp,
-				      gen_rtx_ZERO_EXTEND (GET_MODE (dest),
-							   lt_tmp)));
-	      lt_tmp = tmp;
-	    }
-	}
+	lt_tmp = ix86_expand_setcc_zext (UNLT,
+					 gen_rtx_REG (CCFPmode, FLAGS_REG),
+					 const0_rtx,
+					 GET_MODE (dest));
+
       rtx gt_tmp;
       if (zero)
 	{
@@ -3283,18 +3295,9 @@ ix86_expand_fp_spaceship (rtx dest, rtx op0, rtx op1, rtx op2)
 	  gt_tmp = zero;
 	}
       else
-	{
-	  gt_tmp = gen_reg_rtx (QImode);
-	  ix86_expand_setcc (gt_tmp, GT, XEXP (gt, 0), const0_rtx);
-	  if (GET_MODE (dest) != QImode)
-	    {
-	      tmp = gen_reg_rtx (GET_MODE (dest));
-	      emit_insn (gen_rtx_SET (tmp,
-				      gen_rtx_ZERO_EXTEND (GET_MODE (dest),
-							   gt_tmp)));
-	      gt_tmp = tmp;
-	    }
-	}
+	gt_tmp = ix86_expand_setcc_zext (GT, XEXP (gt, 0),
+					 const0_rtx, GET_MODE (dest));
+
       if (lt_tmp)
 	{
 	  tmp = expand_simple_binop (GET_MODE (dest), MINUS, gt_tmp, lt_tmp,
@@ -3322,6 +3325,100 @@ ix86_expand_fp_spaceship (rtx dest, rtx op0, rtx op1, rtx op2)
   emit_label (lend);
 }
 
+/* Helper to expand a double-word LT (LTU if UNS) comparison and return
+   the result as a MODE register.  */
+
+static rtx
+ix86_expand_doubleword_lt (machine_mode mode, machine_mode submode,
+			   rtx lo_a, rtx hi_a, rtx lo_b, rtx hi_b, bool uns)
+{
+  rtx tmp;
+  rtx (*sbb_insn) (machine_mode, rtx, rtx, rtx)
+    = uns ? gen_sub3_carry_ccc : gen_sub3_carry_ccgz;
+
+  /* Force LO_A to a register, so that the compare never gets two
+     memory operands.  */
+  lo_a = force_reg (submode, lo_a);
+  if (!x86_64_general_operand (lo_b, submode))
+    lo_b = force_reg (submode, lo_b);
+
+  if (!register_operand (hi_a, submode))
+    hi_a = force_reg (submode, hi_a);
+  if (uns
+      ? !nonimmediate_operand (hi_b, submode)
+      : !x86_64_general_operand (hi_b, submode))
+    hi_b = force_reg (submode, hi_b);
+
+  emit_insn (gen_cmp_1 (submode, lo_a, lo_b));
+
+  tmp = gen_rtx_SCRATCH (submode);
+  emit_insn (sbb_insn (submode, tmp, hi_a, hi_b));
+
+  rtx flags = gen_rtx_REG (uns ? CCCmode : CCGZmode, FLAGS_REG);
+
+  return ix86_expand_setcc_zext (uns ? LTU : LT, flags, const0_rtx, mode);
+}
+
+/* Expand double-word integral op0 <=> op1.  */
+
+static void
+ix86_expand_int_spaceship_doubleword (rtx dest, rtx op0, rtx op1, rtx op2)
+{
+  machine_mode mode = GET_MODE (op0);
+  machine_mode submode = (mode == DImode) ? SImode : DImode;
+  rtx lo[2], hi[2], tmp;
+
+  /* lo[0]/hi[0] are the halves of op0 and lo[1]/hi[1] the halves of op1,
+     each in DWIH mode.  */
+  split_double_mode (mode, &op0, 1, lo+0, hi+0);
+  split_double_mode (mode, &op1, 1, lo+1, hi+1);
+
+  /* A double-word op0 < op1 is hi0 < hi1 || (hi0 == hi1 && lo0 < lo1),
+     the low halves compared unsigned.  When the low half of op1 is 0,
+     op0 < op1 collapses to hi0 < hi1; when it is -1, op1 < op0 collapses
+     to hi1 < hi0.  */
+  bool lt_hi_only = CONST_INT_P (hi[1]) && lo[1] == const0_rtx;
+  bool gt_hi_only = CONST_INT_P (hi[1]) && lo[1] == constm1_rtx;
+
+  bool uns = (INTVAL (op2) == 1);
+
+  /* Each half is used by both compares, so load memory operands once.
+     A double-word constant op1 can have any value, so also load the
+     halves that are not valid immediates.  Leave valid immediates alone;
+     ix86_expand_doubleword_lt legitimizes them per direction.  */
+  for (int i = 0; i < 2; i++)
+    {
+      if (!register_operand (lo[i], submode)
+	  && !x86_64_immediate_operand (lo[i], submode))
+	lo[i] = force_reg (submode, lo[i]);
+      if (!register_operand (hi[i], submode)
+	  && !x86_64_immediate_operand (hi[i], submode))
+	hi[i] = force_reg (submode, hi[i]);
+    }
+
+  machine_mode dest_mode = GET_MODE (dest);
+  rtx gt_tmp, lt_tmp;
+
+  /* Compute op1 < op0 first and op0 < op1 last.  For unsigned, this enables
+     combine to fold the last setcc into the subtraction as sbb $0, since
+     the carry flag of the last compare is exactly op0 < op1.  */
+  if (gt_hi_only)
+    gt_tmp = ix86_expand_setcc_zext (uns ? GTU : GT, hi[0], hi[1], dest_mode);
+  else
+    gt_tmp = ix86_expand_doubleword_lt (dest_mode, submode, lo[1], hi[1],
+					lo[0], hi[0], uns);
+  if (lt_hi_only)
+    lt_tmp = ix86_expand_setcc_zext (uns ? LTU : LT, hi[0], hi[1], dest_mode);
+  else
+    lt_tmp = ix86_expand_doubleword_lt (dest_mode, submode, lo[0], hi[0],
+					lo[1], hi[1], uns);
+
+  tmp = expand_simple_binop (dest_mode, MINUS, gt_tmp, lt_tmp, dest, 0,
+			     OPTAB_DIRECT);
+  if (!rtx_equal_p (tmp, dest))
+    emit_move_insn (dest, tmp);
+}
+
 /* Expand integral op0 <=> op1, i.e.
    dest = op0 == op1 ? 0 : op0 < op1 ? -1 : 1.  */
 
@@ -3329,6 +3426,14 @@ void
 ix86_expand_int_spaceship (rtx dest, rtx op0, rtx op1, rtx op2)
 {
   gcc_assert (INTVAL (op2));
+
+  machine_mode mode = GET_MODE (op0);
+  if (mode == (TARGET_64BIT ? TImode : DImode))
+    {
+      ix86_expand_int_spaceship_doubleword (dest, op0, op1, op2);
+      return;
+    }
+
   rtx zero1 = NULL_RTX, zero2 = NULL_RTX;
   if (TARGET_ZERO_EXTEND_WITH_AND && GET_MODE (dest) == SImode)
     {
@@ -3356,16 +3461,8 @@ ix86_expand_int_spaceship (rtx dest, rtx op0, rtx op1, rtx op2)
     }
   else if (!zero1)
     {
-      lt_tmp = gen_reg_rtx (QImode);
-      ix86_expand_setcc (lt_tmp, INTVAL (op2) != 1 ? LT : LTU, flags,
-			 const0_rtx);
-      if (GET_MODE (dest) != QImode)
-	{
-	  tmp = gen_reg_rtx (GET_MODE (dest));
-	  emit_insn (gen_rtx_SET (tmp, gen_rtx_ZERO_EXTEND (GET_MODE (dest),
-							    lt_tmp)));
-	  lt_tmp = tmp;
-	}
+      lt_tmp = ix86_expand_setcc_zext (INTVAL (op2) != 1 ? LT : LTU, flags,
+				       const0_rtx, GET_MODE (dest));
     }
   rtx gt_tmp;
   if (zero1)
@@ -3379,18 +3476,9 @@ ix86_expand_int_spaceship (rtx dest, rtx op0, rtx op1, rtx op2)
       gt_tmp = zero1;
     }
   else
-    {
-      gt_tmp = gen_reg_rtx (QImode);
-      ix86_expand_setcc (gt_tmp, INTVAL (op2) != 1 ? GT : GTU, flags,
-			 const0_rtx);
-      if (GET_MODE (dest) != QImode)
-	{
-	  tmp = gen_reg_rtx (GET_MODE (dest));
-	  emit_insn (gen_rtx_SET (tmp, gen_rtx_ZERO_EXTEND (GET_MODE (dest),
-							    gt_tmp)));
-	  gt_tmp = tmp;
-	}
-    }
+    gt_tmp = ix86_expand_setcc_zext (INTVAL (op2) != 1 ? GT : GTU, flags,
+				     const0_rtx, GET_MODE (dest));
+
   if (lt_tmp)
     {
       tmp = expand_simple_binop (GET_MODE (dest), MINUS, gt_tmp, lt_tmp, dest,
@@ -4458,33 +4546,11 @@ ix86_expand_sse_movcc (rtx dest, rtx cmp, rtx op_true, rtx op_false)
       return;
     }
 
-  if (vector_all_ones_operand (op_true, mode)
-      && op_false == CONST0_RTX (mode))
+  if (op_false == CONST0_RTX (mode)
+      || op_true == CONST0_RTX (mode)
+      || vector_all_ones_operand (op_true, mode))
     {
-      emit_move_insn (dest, cmp);
-      return;
-    }
-  else if (op_false == CONST0_RTX (mode))
-    {
-      x = expand_simple_binop (mode, AND, cmp, op_true,
-			       dest, 1, OPTAB_DIRECT);
-      if (x != dest)
-	emit_move_insn (dest, x);
-      return;
-    }
-  else if (op_true == CONST0_RTX (mode))
-    {
-      op_false = force_reg (mode, op_false);
-      x = gen_rtx_NOT (mode, cmp);
-      ix86_emit_vec_binop (AND, mode, dest, x, op_false);
-      return;
-    }
-  else if (vector_all_ones_operand (op_true, mode))
-    {
-      x = expand_simple_binop (mode, IOR, cmp, op_false,
-			       dest, 1, OPTAB_DIRECT);
-      if (x != dest)
-	emit_move_insn (dest, x);
+      ix86_expand_sse_movcc_logic (dest, cmp, op_true, op_false);
       return;
     }
 
@@ -4637,31 +4703,104 @@ ix86_expand_sse_movcc (rtx dest, rtx cmp, rtx op_true, rtx op_false)
       if (x != dest)
 	emit_move_insn (dest, gen_lowpart (mode, x));
     }
-  else if (CONST_VECTOR_P (op_true) && CONST_VECTOR_P (op_false))
+  else if ((mode == V4SFmode || mode == V2DFmode
+	    || mode == V8SFmode || mode == V4DFmode
+	    || ((mode == SFmode || mode == DFmode) && TARGET_SSE_MATH))
+	   && !(CONST_VECTOR_P (op_true) && CONST_VECTOR_P (op_false)))
     {
-      rtx tmp = simplify_const_binary_operation (XOR, mode, op_true, op_false);
-      tmp = expand_simple_binop (mode, AND, cmp, tmp,
-				 NULL, 1, OPTAB_DIRECT);
-      tmp = expand_simple_binop (mode, XOR, tmp, op_false,
-				 dest, 1, OPTAB_DIRECT);
-      if (tmp != dest)
-	emit_move_insn (dest, tmp);
+      /* Keep the select as a single insn until after combine, so that
+	 a comparison of the two arms can still become a min or max.
+	 It is split by ix86_expand_sse_movcc_logic otherwise.  Two
+	 constant arms can't be a min or max, so leave them to
+	 ix86_expand_sse_movcc_logic directly.  */
+      op_false = force_reg (mode, op_false);
+      if (!VECTOR_MODE_P (mode) || !vector_operand (op_true, mode))
+	op_true = force_reg (mode, op_true);
+      cmp = force_reg (mode, cmp);
+      emit_insn (gen_rtx_SET (dest,
+			      gen_rtx_UNSPEC (mode,
+					      gen_rtvec (3, op_false, op_true,
+							 cmp),
+					      UNSPEC_SSE_MOVCC)));
     }
   else
+    ix86_expand_sse_movcc_logic (dest, cmp, op_true, op_false);
+}
+
+/* Expand DEST = CMP ? OP_TRUE : OP_FALSE for vector mask CMP using
+   logical operations: CMP itself when OP_TRUE is all ones and OP_FALSE
+   is zero, a single AND, ANDNOT or IOR when OP_FALSE is zero, OP_TRUE
+   is zero or OP_TRUE is all ones, ((OP_TRUE ^ OP_FALSE) & CMP) ^ OP_FALSE
+   when both are constant vectors, and (CMP & OP_TRUE) | (~CMP & OP_FALSE)
+   otherwise.  */
+
+void
+ix86_expand_sse_movcc_logic (rtx dest, rtx cmp, rtx op_true, rtx op_false)
+{
+  machine_mode mode = GET_MODE (dest);
+  rtx x;
+
+  if (vector_all_ones_operand (op_true, mode)
+      && op_false == CONST0_RTX (mode))
     {
-      rtx t2 = expand_simple_binop (mode, AND, cmp, op_true,
-				    NULL, 1, OPTAB_DIRECT);
+      emit_move_insn (dest, cmp);
+      return;
+    }
 
-      rtx t3 = gen_reg_rtx (mode);
-      x = gen_rtx_NOT (mode, cmp);
-      op_false = force_reg (mode, op_false);
-      ix86_emit_vec_binop (AND, mode, t3, x, op_false);
-
-      x = expand_simple_binop (mode, IOR, t3, t2,
+  if (op_false == CONST0_RTX (mode))
+    {
+      x = expand_simple_binop (mode, AND, cmp, op_true,
 			       dest, 1, OPTAB_DIRECT);
       if (x != dest)
 	emit_move_insn (dest, x);
+      return;
     }
+
+  if (op_true == CONST0_RTX (mode))
+    {
+      op_false = force_reg (mode, op_false);
+      x = gen_rtx_NOT (mode, cmp);
+      ix86_emit_vec_binop (AND, mode, dest, x, op_false);
+      return;
+    }
+
+  if (vector_all_ones_operand (op_true, mode))
+    {
+      x = expand_simple_binop (mode, IOR, cmp, op_false,
+			       dest, 1, OPTAB_DIRECT);
+      if (x != dest)
+	emit_move_insn (dest, x);
+      return;
+    }
+
+  if (CONST_VECTOR_P (op_true) && CONST_VECTOR_P (op_false))
+    {
+      x = simplify_const_binary_operation (XOR, mode, op_true, op_false);
+      x = expand_simple_binop (mode, AND, cmp, x,
+			       NULL, 1, OPTAB_DIRECT);
+      x = expand_simple_binop (mode, XOR, x, op_false,
+			       dest, 1, OPTAB_DIRECT);
+      if (x != dest)
+	emit_move_insn (dest, x);
+      return;
+    }
+
+  /* OP_TRUE may be a constant or a memory operand: expand_simple_binop
+     legitimizes it for the AND.  OP_FALSE is forced into a register
+     because ix86_emit_vec_binop emits the ANDNOT as is, without
+     legitimizing its operands.  */
+  rtx t2 = expand_simple_binop (mode, AND, cmp, op_true,
+				NULL, 1, OPTAB_DIRECT);
+
+  rtx t3 = gen_reg_rtx (mode);
+  x = gen_rtx_NOT (mode, cmp);
+  op_false = force_reg (mode, op_false);
+  ix86_emit_vec_binop (AND, mode, t3, x, op_false);
+
+  x = expand_simple_binop (mode, IOR, t3, t2,
+			   dest, 1, OPTAB_DIRECT);
+  if (x != dest)
+    emit_move_insn (dest, x);
 }
 
 /* Swap, force into registers, or otherwise massage the two operands
