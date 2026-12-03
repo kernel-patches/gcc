@@ -21808,14 +21808,14 @@ performance of the code.  Permissible values for this option are:
 @samp{cortex-a520}, @samp{cortex-a520ae}, @samp{cortex-a710}, @samp{cortex-a715},
 @samp{cortex-a720}, @samp{cortex-a720ae}, @samp{ampere1}, @samp{ampere1a},
 @samp{ampere1b}, @samp{ampere1c}, @samp{cobalt-100}, @samp{apple-m1},
-@samp{apple-m2}, @samp{apple-m3}, @samp{apple-m4}, @samp{apple-m5}, @samp{c1-nano},
-@samp{c1-pro}, @samp{c1-premium} @samp{c1-ultra} and @samp{native}.
+@samp{apple-m2}, @samp{apple-m3}, @samp{apple-m4}, @samp{apple-m5}, @samp{apple-m6},
+@samp{c1-nano}, @samp{c1-pro}, @samp{c1-premium} @samp{c1-ultra} and @samp{native}.
 
 The values @samp{cortex-a57.cortex-a53}, @samp{cortex-a72.cortex-a53},
 @samp{cortex-a73.cortex-a35}, @samp{cortex-a73.cortex-a53},
 @samp{cortex-a75.cortex-a55}, @samp{cortex-a76.cortex-a55},
-@samp{apple-m1}, @samp{apple-m2}, @samp{apple-m3}, @samp{gb10} specify that GCC
-should tune for a big.LITTLE system.
+@samp{apple-m1}, @samp{apple-m2}, @samp{apple-m3}, @samp{apple-m4}, @samp{apple-m5},
+@samp{apple-m6}, @samp{gb10} specify that GCC should tune for a big.LITTLE system.
 
 The value @samp{neoverse-512tvb} specifies that GCC should tune
 for Neoverse cores that (a) implement SVE and (b) have a total vector
@@ -32381,14 +32381,24 @@ constants in the TOC and @option{-mno-sum-in-toc} forces GCC to
 generate code to calculate the sum of an address and a constant at
 run time instead of putting that sum into the TOC@.  You may specify one
 or both of these options.  Each causes GCC to produce very slightly
-slower and larger code at the expense of conserving TOC space.
+slower and larger code at the expense of conserving TOC space.  These
+options are intended for the small code model; with the medium or large
+code models the TOC space available for allocation is much larger and
+they are not needed.
 
-If you still run out of space in the TOC even when you specify both of
-these options, specify @option{-mminimal-toc} instead.  This option causes
-GCC to make only one TOC entry for every file.  When you specify this
-option, GCC produces code that is slower and larger but which
-uses extremely little TOC space.  You may wish to use this option
-only on files that contain less frequently-executed code.
+If you are using the small code model and still run out of space in the
+TOC even when you specify both of these options, specify
+@option{-mminimal-toc} instead.  This option causes GCC to make only one
+TOC entry for every file.  When you specify this option, GCC produces
+code that is slower and larger but which uses extremely little TOC space.
+You may wish to use this option only on files that contain less
+frequently-executed code.  @option{-mminimal-toc} implies
+@option{-mcmodel=small}; it is not supported together with
+@option{-mcmodel=medium} or @option{-mcmodel=large}.  On little-endian
+PowerPC 64-bit Linux, the medium code model is the default and already
+supports a much larger TOC.  On AIX, where the larger code models are
+not available, @option{-mminimal-toc} remains useful for reducing TOC
+usage.
 
 @opindex maix64
 @opindex maix32

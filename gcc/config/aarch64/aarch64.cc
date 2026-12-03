@@ -17707,7 +17707,8 @@ aarch64_emit_approx_sqrt (rtx dst, rtx src, bool recp)
       if (!flag_finite_math_only
 	  || flag_trapping_math
 	  || !flag_unsafe_math_optimizations
-	  || optimize_function_for_size_p (cfun))
+	  || optimize_function_for_size_p (cfun)
+	  || (!TARGET_SIMD && !aarch64_sve_mode_p (mode)))
 	return false;
     }
   else
@@ -17821,7 +17822,7 @@ aarch64_emit_approx_div (rtx quo, rtx num, rtx den)
       || !use_approx_division_p)
     return false;
 
-  if (!TARGET_SIMD && VECTOR_MODE_P (mode))
+  if (!TARGET_SIMD && !aarch64_sve_mode_p (mode))
     return false;
 
   rtx pg = NULL_RTX;
@@ -22133,6 +22134,7 @@ aarch64_parse_fmv_features (string_slice str, aarch64_feature_flags *isa_flags,
 			    unsigned int *priority,
 			    std::string *invalid_extension)
 {
+  aarch64_fmv_feature_mask mask = 0ULL;
   if (feature_mask)
     *feature_mask = 0ULL;
   if (priority)
@@ -22163,19 +22165,15 @@ aarch64_parse_fmv_features (string_slice str, aarch64_feature_flags *isa_flags,
 	    {
 	      if (isa_flags)
 		*isa_flags |= aarch64_fmv_feature_data[i].opt_flags;
-	      if (feature_mask)
+	      if (mask & aarch64_fmv_feature_data[i].feature_mask)
 		{
-		  auto old_feature_mask = *feature_mask;
-		  *feature_mask |= aarch64_fmv_feature_data[i].feature_mask;
-		  if (*feature_mask == old_feature_mask)
-		    {
-		      /* Duplicate feature.  */
-		      if (invalid_extension)
-			*invalid_extension
-			  = std::string (ext.begin (), ext.size ());
-		      return AARCH_PARSE_DUPLICATE_FEATURE;
-		    }
+		  /* Duplicate feature.  */
+		  if (invalid_extension)
+		    *invalid_extension
+		      = std::string (ext.begin (), ext.size ());
+		  return AARCH_PARSE_DUPLICATE_FEATURE;
 		}
+	      mask |= aarch64_fmv_feature_data[i].feature_mask;
 	      break;
 	    }
 	}
@@ -22197,7 +22195,8 @@ aarch64_parse_fmv_features (string_slice str, aarch64_feature_flags *isa_flags,
       /* Save the whole argument for diagnostics.  */
       string_slice arg = argument;
       string_slice name = string_slice::tokenize (&argument, "=").strip ();
-      argument = argument.strip ();
+      if (argument.is_valid ())
+	argument = argument.strip ();
       if (!argument.is_valid () || argument.empty ())
 	{
 	  *invalid_extension = std::string (arg.begin (), arg.size ());
@@ -22243,6 +22242,8 @@ aarch64_parse_fmv_features (string_slice str, aarch64_feature_flags *isa_flags,
 	}
     }
 
+  if (feature_mask)
+    *feature_mask = mask;
   return AARCH_PARSE_OK;
 }
 

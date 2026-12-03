@@ -2175,6 +2175,19 @@ ix86_expand_adjust_ufix_to_sfix_si (rtx val, rtx *xorp)
 			      0, OPTAB_DIRECT);
 }
 
+/* Wrap MASK, the sign bit mask of an SSE ABS (CODE == ABS) or of a NEG
+   or NABS, in the UNSPEC that the USE of the *<code><mode>2 patterns
+   expects.  The UNSPEC ties the mask to the operation, so that combine
+   cannot turn -(-fabs (x)) into fabs (x) with the USE of the sign mask of
+   the outer negation.  */
+
+static rtx
+ix86_absneg_mask_unspec (enum rtx_code code, rtx mask)
+{
+  return gen_rtx_UNSPEC (GET_MODE (mask), gen_rtvec (1, mask),
+			 code == ABS ? UNSPEC_ABS_MASK : UNSPEC_NEG_MASK);
+}
+
 /* Generate code for floating point ABS or NEG.  */
 
 void
@@ -2223,7 +2236,7 @@ ix86_expand_fp_absneg_operator (enum rtx_code code, machine_mode mode,
       /* NEG and ABS performed with SSE use bitwise mask operations.
 	 Create the appropriate mask now.  */
       mask = ix86_build_signbit_mask (vmode, vector_mode, code == ABS);
-      use = gen_rtx_USE (VOIDmode, mask);
+      use = gen_rtx_USE (VOIDmode, ix86_absneg_mask_unspec (code, mask));
       if (vector_mode || mode == TFmode)
 	par = gen_rtvec (2, set, use);
       else
@@ -2378,7 +2391,8 @@ ix86_expand_copysign (rtx operands[])
 					  force_reg (mode, operands[1])));
       mask = ix86_build_signbit_mask (vmode, false, false);
       rtvec par = gen_rtvec (2, gen_rtx_SET (operands[0], src),
-			     gen_rtx_USE (VOIDmode, mask));
+			     gen_rtx_USE (VOIDmode,
+					  ix86_absneg_mask_unspec (NEG, mask)));
       emit_insn (gen_rtx_PARALLEL (VOIDmode, par));
       return;
     }
@@ -30786,7 +30800,7 @@ ix86_expand_bitreverse (rtx dest, rtx src)
   temp = gen_reg_rtx (V16QImode);
   src = lowpart_subreg (V16QImode, src, GET_MODE (src));
   if (TARGET_AVX512BMM && TARGET_AVX512VL)
-    emit_insn (gen_avx512bmm_vbitrevb_v16qi (temp, src));
+    emit_insn (gen_avx512bmm_vbitrevb (V16QImode, temp, src));
   else if (TARGET_GFNI)
     {
       rtx src2 = gen_rtx_CONST_VECTOR (V16QImode,
@@ -30859,6 +30873,37 @@ ix86_expand_bitreverse (rtx dest, rtx src)
     emit_insn (gen_bswapsi2 (dest, target));
   else
     emit_insn (gen_rtx_SET (dest, gen_rtx_BSWAP (mode, target)));
+}
+
+/* Implement vector bitreverse<mode>2 for elements wider than a byte:
+   reverse the bits in each byte with vbitrevb, then reverse the order
+   of the bytes within each element.  */
+
+void
+ix86_expand_vector_bitreverse (rtx dest, rtx src)
+{
+  machine_mode mode = GET_MODE (dest);
+  machine_mode qimode = mode_for_vector (QImode,
+					 GET_MODE_SIZE (mode)).require ();
+  rtx temp = gen_reg_rtx (qimode);
+  /* vbitrevb accepts a memory operand, so do not force a register here.  */
+  src = lowpart_subreg (qimode, src, mode);
+  gcc_assert (src);
+  emit_insn (gen_avx512bmm_vbitrevb (qimode, temp, src));
+
+  int nelt = GET_MODE_NUNITS (qimode);
+  int esize = GET_MODE_UNIT_SIZE (mode);
+  vec_perm_builder sel (nelt, nelt, 1);
+  sel.quick_grow (nelt);
+  for (int i = 0; i != nelt; i++)
+    sel[i] = (i / esize + 1) * esize - i % esize - 1;
+  vec_perm_indices indices (sel, 1, nelt);
+
+  rtx target = gen_reg_rtx (qimode);
+  bool ok = targetm.vectorize.vec_perm_const (qimode, qimode, target,
+					      temp, temp, indices);
+  gcc_assert (ok);
+  emit_move_insn (dest, lowpart_subreg (mode, target, qimode));
 }
 
 /* Expand LCP stall or long immediate peephole for INSN.  Use the

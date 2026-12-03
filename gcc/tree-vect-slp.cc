@@ -4548,7 +4548,10 @@ vect_analyze_slp_reduc_chain (loop_vec_info vinfo,
     }
   while (!is_a <gphi *> (STMT_VINFO_STMT (next_stmt)));
   if (fail)
-    return false;
+    {
+      scalar_stmts.release ();
+      return false;
+    }
 
   /* When the SSA def chain through reduc-idx does not form a natural
      reduction chain try to linearize an associative operation manually.  */
@@ -5213,6 +5216,10 @@ vect_analyze_slp_instance (vec_info *vinfo,
 			   unsigned max_tree_size, unsigned *limit,
 			   bool force_single_lane)
 {
+  /* If there's no budget left bail out before allocating the lane list.  */
+  if (*limit == 0)
+    return false;
+
   vec<stmt_vec_info> scalar_stmts;
 
   if (is_a <bb_vec_info> (vinfo))
@@ -5233,10 +5240,6 @@ vect_analyze_slp_instance (vec_info *vinfo,
   vec<tree> remain = vNULL;
 
   /* Build the tree for the SLP instance.  */
-
-  /* If there's no budget left bail out early.  */
-  if (*limit == 0)
-    return false;
 
   if (dump_enabled_p ())
     {
@@ -11500,48 +11503,63 @@ vect_transform_slp_perm_load_1 (vec_info *vinfo, slp_tree node,
 
   unsigned int count = mask.encoded_nelts ();
   mask.quick_grow (count);
+
+  unsigned int active_nelts_to_build = nelts_to_build;
+  if (!repeating_p)
+    nelts_to_build = CEIL (nelts_to_build, count) * count;
   vec_perm_indices indices;
 
   for (unsigned int j = 0; j < nelts_to_build; j++)
     {
-      unsigned int iter_num = j / group_size;
-      unsigned int stmt_num = j % group_size;
-      unsigned int i = (iter_num * dr_group_size + perm[stmt_num]);
-      bitmap_set_bit (used_in_lanes, i);
-      if (repeating_p)
+      if (j >= active_nelts_to_build)
 	{
-	  first_vec_index = 0;
-	  mask_element = i;
+	  /* Fill unused lanes of a partial final SLP vector.  Their
+	     values are irrelevant, but the permutation mask itself
+	     must describe a complete vector.  The optimal choice
+	     would be an identity mapping.  */
+	  mask_element = index;
 	}
       else
 	{
-	  /* Enforced before the loop when !repeating_p.  */
-	  unsigned int const_nunits = nunits.to_constant ();
-	  vec_index = i / const_nunits;
-	  mask_element = i % const_nunits;
-	  if (vec_index == first_vec_index
-	      || first_vec_index == -1)
+	  unsigned int iter_num = j / group_size;
+	  unsigned int stmt_num = j % group_size;
+	  unsigned int i = (iter_num * dr_group_size + perm[stmt_num]);
+	  bitmap_set_bit (used_in_lanes, i);
+	  if (repeating_p)
 	    {
-	      first_vec_index = vec_index;
-	    }
-	  else if (vec_index == second_vec_index
-		   || second_vec_index == -1)
-	    {
-	      second_vec_index = vec_index;
-	      mask_element += const_nunits;
+	      first_vec_index = 0;
+	      mask_element = i;
 	    }
 	  else
 	    {
-	      if (dump_p)
-		dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
-				 "permutation requires at "
-				 "least three vectors %G",
-				 stmt_info->stmt);
-	      gcc_assert (analyze_only);
-	      return false;
-	    }
+	      /* Enforced before the loop when !repeating_p.  */
+	      unsigned int const_nunits = nunits.to_constant ();
+	      vec_index = i / const_nunits;
+	      mask_element = i % const_nunits;
+	      if (vec_index == first_vec_index
+		  || first_vec_index == -1)
+		{
+		  first_vec_index = vec_index;
+		}
+	      else if (vec_index == second_vec_index
+		       || second_vec_index == -1)
+		{
+		  second_vec_index = vec_index;
+		  mask_element += const_nunits;
+		}
+	      else
+		{
+		  if (dump_p)
+		    dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
+				     "permutation requires at "
+				     "least three vectors %G",
+				     stmt_info->stmt);
+		  gcc_assert (analyze_only);
+		  return false;
+		}
 
-	  gcc_assert (mask_element < 2 * const_nunits);
+	      gcc_assert (mask_element < 2 * const_nunits);
+	    }
 	}
 
       if (mask_element != index)
@@ -11559,7 +11577,7 @@ vect_transform_slp_perm_load_1 (vec_info *vinfo, slp_tree node,
 		    {
 		      dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
 				       "unsupported vect permute { ");
-		      for (i = 0; i < count; ++i)
+		      for (unsigned i = 0; i < count; ++i)
 			{
 			  dump_dec (MSG_MISSED_OPTIMIZATION, mask[i]);
 			  dump_printf (MSG_MISSED_OPTIMIZATION, " ");
