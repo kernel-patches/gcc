@@ -4727,7 +4727,8 @@ static void clear_padding_type (clear_padding_struct *, tree,
 
 static HOST_WIDE_INT
 clear_padding_bitfield (clear_padding_struct *buf, tree field,
-			HOST_WIDE_INT pos, HOST_WIDE_INT cur_pos)
+			HOST_WIDE_INT pos, HOST_WIDE_INT cur_pos,
+			bool reversep)
 {
   HOST_WIDE_INT fldsz = TYPE_PRECISION (TREE_TYPE (field));
   HOST_WIDE_INT bpos = tree_to_uhwi (DECL_FIELD_BIT_OFFSET (field));
@@ -4783,7 +4784,7 @@ clear_padding_bitfield (clear_padding_struct *buf, tree field,
   if (BYTES_BIG_ENDIAN != WORDS_BIG_ENDIAN)
     sorry_at (buf->loc, "PDP11 bit-field handling unsupported"
 			" in %qs", "__builtin_clear_padding");
-  else if (BYTES_BIG_ENDIAN)
+  else if (reversep ? !BYTES_BIG_ENDIAN : BYTES_BIG_ENDIAN)
     {
       /* Big endian.  */
       if (bpos + fldsz <= BITS_PER_UNIT)
@@ -4894,8 +4895,9 @@ clear_padding_union (clear_padding_struct *buf, tree type,
 	memset (union_buf->buf, ~0, start_size);
 	if (DECL_BIT_FIELD (field))
 	  {
-	    HOST_WIDE_INT cur_pos = clear_padding_bitfield (union_buf, field,
-							    0, 0);
+	    HOST_WIDE_INT cur_pos
+	      = clear_padding_bitfield (union_buf, field, 0, 0,
+					TYPE_REVERSE_STORAGE_ORDER (type));
 	    gcc_assert (cur_pos == fldsz);
 	  }
 	else
@@ -5123,7 +5125,9 @@ clear_padding_type (clear_padding_struct *buf, tree type,
 		    clear_padding_add_padding (buf, pos - cur_pos);
 		    cur_pos = pos;
 		  }
-		cur_pos = clear_padding_bitfield (buf, field, pos, cur_pos);
+		cur_pos
+		  = clear_padding_bitfield (buf, field, pos, cur_pos,
+					    TYPE_REVERSE_STORAGE_ORDER (type));
 	      }
 	    else if (DECL_SIZE_UNIT (field) == NULL_TREE)
 	      {
@@ -11805,7 +11809,13 @@ gimple_build_vector_from_val (gimple_stmt_iterator *gsi,
    BUILDER must not have a stepped encoding on entry.  This is because
    the function is not geared up to handle the arithmetic that would
    be needed in the variable case, and any code building a vector that
-   is known to be constant should use BUILDER->build () directly.  */
+   is known to be constant should use BUILDER->build () directly.
+
+   If at least one element is non-constant and the type associated with BUILDER
+   is a variable-length vector type then the encoding used by BUILDER must have
+   two elements per pattern; the second (repeating) element of each pattern
+   must be constant zero, as must the first if it falls outside the minimum
+   vector length.  */
 
 tree
 gimple_build_vector (gimple_stmt_iterator *gsi,
@@ -11819,7 +11829,30 @@ gimple_build_vector (gimple_stmt_iterator *gsi,
       {
 	gimple_seq seq = NULL;
 	tree type = builder->type ();
-	unsigned int nelts = TYPE_VECTOR_SUBPARTS (type).to_constant ();
+	unsigned int min_nelts
+	  = constant_lower_bound (TYPE_VECTOR_SUBPARTS (type));
+
+	/* All vector builders produce an infinitely repeating sequence; we only
+	   care about truncation of that sequence if the vector type has a
+	   variable length.  */
+	unsigned HOST_WIDE_INT nelts;
+	if (!TYPE_VECTOR_SUBPARTS (type).is_constant (&nelts))
+	  {
+	    /* Initial elements outside the minimum vector length must be
+	       constant zero because that is the only implicit value that a
+	       CONSTRUCTOR node can have.  */
+	    for (i = min_nelts; i < builder->npatterns (); ++i)
+	      gcc_assert (zerop ((*builder)[i]));
+
+	    /* The builder must also produce an infinitely repeating tail of
+	       constant zeros.  */
+	    gcc_assert (builder->nelts_per_pattern () == 2);
+	    for (i = builder->npatterns (); i < encoded_nelts; ++i)
+	      gcc_assert (zerop ((*builder)[i]));
+
+	    nelts = min_nelts;
+	  }
+
 	vec<constructor_elt, va_gc> *v;
 	vec_alloc (v, nelts);
 	for (i = 0; i < nelts; ++i)

@@ -183,6 +183,9 @@ extern bool riscv_shamt_matches_mask_p (int, HOST_WIDE_INT);
 extern void riscv_subword_address (rtx, rtx *, rtx *, rtx *, rtx *);
 extern void riscv_lshift_subword (machine_mode, rtx, rtx, rtx *);
 extern enum memmodel riscv_union_memmodels (enum memmodel, enum memmodel);
+extern bool riscv_zalasr_load_p (HOST_WIDE_INT);
+extern int riscv_atomic_load_length (HOST_WIDE_INT);
+extern bool riscv_zalasr_store_p (HOST_WIDE_INT);
 extern bool riscv_reg_frame_related (rtx);
 extern void riscv_split_sum_of_two_s12 (HOST_WIDE_INT, HOST_WIDE_INT *,
 					HOST_WIDE_INT *);
@@ -228,6 +231,15 @@ extern bool vsetvl_insn_p (rtx_insn *);
 extern bool riscv_expand_block_compare (rtx, rtx, rtx, rtx);
 extern bool riscv_expand_block_move (rtx, rtx, rtx, bool);
 
+/* Features of a CPU that are not part of its ISA string.  */
+enum riscv_cpu_feature
+{
+  /* Misaligned scalar memory accesses work and are fast.  */
+  RISCV_CPU_UNALIGNED_SCALAR_MEM = 1 << 0,
+  /* Element-misaligned vector memory accesses work and are fast.  */
+  RISCV_CPU_UNALIGNED_VECTOR_MEM = 1 << 1
+};
+
 /* Information about one CPU we know about.  */
 struct riscv_cpu_info {
   /* This CPU's canonical name.  */
@@ -238,6 +250,9 @@ struct riscv_cpu_info {
 
   /* Which automaton to use for tuning.  */
   const char *tune;
+
+  /* Mask of riscv_cpu_feature.  */
+  unsigned features;
 };
 
 extern const riscv_cpu_info *riscv_find_cpu (const char *);

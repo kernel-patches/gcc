@@ -288,8 +288,6 @@ struct riscv_tune_param
   unsigned short branch_cost;
   unsigned short memory_cost;
   unsigned short fmv_cost;
-  bool slow_unaligned_access;
-  bool vector_unaligned_access;
   bool use_divmod_expansion;
   /* Whether this tune assumes return-address-stack prediction.  */
   bool has_ras;
@@ -499,8 +497,6 @@ static const struct riscv_tune_param generic_tune_info = {
   4,						/* branch_cost */
   5,						/* memory_cost */
   8,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   false,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -525,8 +521,6 @@ static const struct riscv_tune_param rocket_tune_info = {
   3,						/* branch_cost */
   5,						/* memory_cost */
   8,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -551,8 +545,6 @@ static const struct riscv_tune_param sifive_7_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -577,8 +569,6 @@ static const struct riscv_tune_param sifive_p400_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   4,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -603,8 +593,6 @@ static const struct riscv_tune_param sifive_p600_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   4,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -629,8 +617,6 @@ static const struct riscv_tune_param sifive_p550_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   4,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -655,8 +641,6 @@ static const struct riscv_tune_param sifive_p870_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   4,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  true,						/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   false,					/* has_ras */
   true,						/* overlap_op_by_pieces */
@@ -681,8 +665,6 @@ static const struct riscv_tune_param thead_c906_tune_info = {
   3,            /* branch_cost */
   5,            /* memory_cost */
   8,		/* fmv_cost */
-  false,            /* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,	/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -707,8 +689,6 @@ static const struct riscv_tune_param xiangshan_nanhu_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   3,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -733,8 +713,6 @@ static const struct riscv_tune_param generic_ooo_tune_info = {
   3,						/* branch_cost */
   4,						/* memory_cost */
   4,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  true,						/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   true,					/* has_ras */
   true,						/* overlap_op_by_pieces */
@@ -814,8 +792,6 @@ static const struct riscv_tune_param xt_c9501_tune_info = {
   2,						/* branch_cost */
   5,						/* memory_cost */
   2,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   true,						/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -856,8 +832,6 @@ static const struct riscv_tune_param tt_ascalon_d8_tune_info = {
   4,						/* branch_cost */
   4,						/* memory_cost */
   4,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  true,						/* vector_unaligned_access */
   true,						/* use_divmod_expansion */
   false,					/* has_ras */
   true,						/* overlap_op_by_pieces */
@@ -882,8 +856,6 @@ static const struct riscv_tune_param optimize_size_tune_info = {
   1,						/* branch_cost */
   2,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   false,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -908,8 +880,6 @@ static const struct riscv_tune_param mips_p8700_tune_info = {
   8,            /* branch_cost */
   4,            /* memory_cost */
   8,            /* fmv_cost */
-  true,         /* slow_unaligned_access */
-  false,        /* vector_unaligned_access */
   true,         /* use_divmod_expansion */
   true,					/* has_ras */
   false,        /* overlap_op_by_pieces */
@@ -934,8 +904,6 @@ static const struct riscv_tune_param mips_i8500_tune_info = {
   6,      /* branch_cost.  */
   4,      /* memory_cost.  */
   8,      /* fmv_cost.  */
-  true,     /* slow_unaligned_access.  */
-  false,    /* vector_unaligned_access.  */
   false,    /* use_divmod_expansion.  */
   true,					/* has_ras */
   false,    /* overlap_op_by_pieces.  */
@@ -960,8 +928,6 @@ static const struct riscv_tune_param andes_25_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   true,						/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -985,8 +951,6 @@ static const struct riscv_tune_param xt_c908_tune_info= {
   3,						/* branch_cost */
   4,						/* memory_cost */
   3,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   true,					/* has_ras */
   true,					/* overlap_op_by_pieces */
@@ -1010,8 +974,6 @@ static const struct riscv_tune_param spacemit_x60_tune_info= {
   3,						/* branch_cost */
   5,						/* memory_cost */
   6,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   false,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -1036,8 +998,6 @@ static const struct riscv_tune_param spacemit_x100_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   3,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  true,						/* vector_unaligned_access */
   false,					/* use_divmod_expansion */
   true,					/* has_ras */
   true,						/* overlap_op_by_pieces */
@@ -1063,8 +1023,6 @@ static const struct riscv_tune_param andes_23_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   true,						/* use_divmod_expansion */
   false,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -1089,8 +1047,6 @@ static const struct riscv_tune_param andes_45_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   true,						/* use_divmod_expansion */
   true,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -1115,8 +1071,6 @@ static const struct riscv_tune_param arcv_rhx100_tune_info = {
   9,					       /* branch_cost */
   2,					       /* memory_cost */
   8,					       /* fmv_cost */
-  false,				       /* slow_unaligned_access */
-  false,				       /* vector_unaligned_access */
   true,					       /* use_divmod_expansion */
   false,					/* has_ras */
   false,				       /* overlap_op_by_pieces */
@@ -1142,8 +1096,6 @@ static const struct riscv_tune_param arcv_rmx100_tune_info = {
   4,						/* branch_cost */
   2,						/* memory_cost */
   4,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
   true,						/* use_divmod_expansion */
   false,					/* has_ras */
   false,					/* overlap_op_by_pieces */
@@ -1478,6 +1430,32 @@ riscv_resolve_errata (const T *opts)
     errata |= RISCV_ERRATUM_MASK (ID);
 #include "riscv-errata.def"
   return errata;
+}
+
+/* Return the mask of riscv_cpu_feature of the processor named by
+   -mcpu=CPU_STRING.  CPU_STRING may be NULL.  */
+
+static unsigned
+riscv_cpu_features (const char *cpu_string)
+{
+  const riscv_cpu_info *cpu = cpu_string ? riscv_find_cpu (cpu_string) : NULL;
+  return cpu ? cpu->features : 0;
+}
+
+/* Return true if unaligned vector memory accesses may be generated.
+   VECTOR_STRICT_ALIGN is the -m[no-]vector-strict-align setting, -1 if
+   unspecified, in which case it is up to -mcpu=CPU_STRING.  CPU_STRING
+   may be NULL.  */
+
+static bool
+riscv_vector_unaligned_access_allowed_p (int vector_strict_align,
+					 const char *cpu_string)
+{
+  if (vector_strict_align != -1)
+    return vector_strict_align == 0;
+
+  return (riscv_cpu_features (cpu_string)
+	  & RISCV_CPU_UNALIGNED_VECTOR_MEM) != 0;
 }
 
 /* Helper function for riscv_build_integer; arguments are as for
@@ -8903,6 +8881,39 @@ riscv_union_memmodels (enum memmodel model1, enum memmodel model2)
     }
 }
 
+/* Return true if a load with memory model MODEL uses a Zalasr instruction.  */
+
+bool
+riscv_zalasr_load_p (HOST_WIDE_INT model)
+{
+  return (TARGET_ZALASR && !TARGET_ZTSO
+	  && memmodel_base (model) == MEMMODEL_ACQUIRE);
+}
+
+/* Return the length of an atomic load with memory model MODEL.  */
+
+int
+riscv_atomic_load_length (HOST_WIDE_INT model)
+{
+  if (riscv_zalasr_load_p (model))
+    return 4;
+  if (memmodel_base (model) == MEMMODEL_SEQ_CST)
+    return TARGET_ZTSO ? 8 : 12;
+  if (!TARGET_ZTSO && memmodel_base (model) == MEMMODEL_ACQUIRE)
+    return 8;
+  return 4;
+}
+
+/* Return true if a store with memory model MODEL uses a Zalasr instruction.  */
+
+bool
+riscv_zalasr_store_p (HOST_WIDE_INT model)
+{
+  return (TARGET_ZALASR
+	  && (memmodel_base (model) == MEMMODEL_SEQ_CST
+	      || (!TARGET_ZTSO && memmodel_base (model) == MEMMODEL_RELEASE)));
+}
+
 /* Return true if the .AQ suffix should be added to an AMO to implement the
    acquire portion of memory model MODEL.  */
 
@@ -10035,8 +10046,12 @@ riscv_can_inline_p (tree caller, tree callee)
       != callee_opts->x_riscv_stack_protector_guard_offset)
     return false;
 
-  if (caller_opts->x_rvv_vector_strict_align
-      != callee_opts->x_rvv_vector_strict_align)
+  if (riscv_vector_unaligned_access_allowed_p
+	(caller_opts->x_rvv_vector_strict_align,
+	 caller_opts->x_riscv_cpu_string)
+      != riscv_vector_unaligned_access_allowed_p
+	   (callee_opts->x_rvv_vector_strict_align,
+	    callee_opts->x_riscv_cpu_string))
     return false;
 
   if (riscv_resolve_errata (caller_opts) != riscv_resolve_errata (callee_opts))
@@ -12816,27 +12831,38 @@ riscv_override_options_internal (struct gcc_options *opts)
 	opts->x_str_align_functions = tune_param->function_align;
     }
 
-  /* Use -mtune's setting for slow_unaligned_access, even when optimizing
-     for size.  For architectures that trap and emulate unaligned accesses,
-     the performance cost is too great, even for -Os.  Similarly, if
-     -m[no-]strict-align is left unspecified, heed -mtune's advice.  */
-  riscv_slow_unaligned_access_p = (cpu->tune_param->slow_unaligned_access
-				   || TARGET_STRICT_ALIGN);
-
-  /* By default, when -mno-vector-strict-align is not specified, do not allow
-     unaligned vector memory accesses except if -mtune's setting explicitly
-     allows it.  */
-  riscv_vector_unaligned_access_p = opts->x_rvv_vector_strict_align == 0
-    || cpu->tune_param->vector_unaligned_access;
-
   /* Make a note if user explicitly passed -mstrict-align for later
-     builtin macro generation.  Can't use target_flags_explicitly since
-     it is set even for -mno-strict-align.  */
-  riscv_user_wants_strict_align = TARGET_STRICT_ALIGN_OPTS_P (opts);
+     builtin macro generation.  */
+  riscv_user_wants_strict_align
+    = ((target_flags_explicit & MASK_STRICT_ALIGN) != 0
+       && TARGET_STRICT_ALIGN_OPTS_P (opts));
 
-  if ((target_flags_explicit & MASK_STRICT_ALIGN) == 0
-      && cpu->tune_param->slow_unaligned_access)
-    opts->x_target_flags |= MASK_STRICT_ALIGN;
+  /* Whether unaligned accesses work and are fast comes from -mcpu, not
+     from -mtune.  If -m[no-]strict-align is left unspecified, avoid
+     unaligned accesses unless the -mcpu core has fast ones.  Clear the
+     flag too, since OPTS may come from a target attribute or pragma that
+     started from options where it was set.  */
+  bool fast_unaligned_access_p
+    = (riscv_cpu_features (opts->x_riscv_cpu_string)
+       & RISCV_CPU_UNALIGNED_SCALAR_MEM) != 0;
+  if ((target_flags_explicit & MASK_STRICT_ALIGN) == 0)
+    {
+      if (fast_unaligned_access_p)
+	opts->x_target_flags &= ~MASK_STRICT_ALIGN;
+      else
+	opts->x_target_flags |= MASK_STRICT_ALIGN;
+    }
+
+  /* Treat unaligned accesses as slow unless the core has fast ones, even
+     with -mno-strict-align and even when optimizing for size.  For cores
+     that trap and emulate unaligned accesses, the performance cost is too
+     great, even for -Os.  */
+  riscv_slow_unaligned_access_p = (!fast_unaligned_access_p
+				   || TARGET_STRICT_ALIGN_OPTS_P (opts));
+
+  riscv_vector_unaligned_access_p
+    = riscv_vector_unaligned_access_allowed_p (opts->x_rvv_vector_strict_align,
+					       opts->x_riscv_cpu_string);
 
   riscv_errata = riscv_resolve_errata (opts);
 

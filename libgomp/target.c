@@ -52,7 +52,7 @@
 #include "splay-tree.h"
 
 /* Used by omp_get_device_from_uid / omp_get_uid_from_device for the host.  */
-static char *str_omp_initial_device = "OMP_INITIAL_DEVICE";
+static const char *str_omp_initial_device = "OMP_INITIAL_DEVICE";
 #define STR_OMP_DEV_PREFIX "OMP_DEV_"
 
 typedef uintptr_t *hash_entry_type;
@@ -98,7 +98,7 @@ struct offload_image_descr {
 static struct offload_image_descr *offload_images;
 
 /* Total number of offload images.  */
-static int num_offload_images;
+static size_t num_offload_images;
 
 /* Array of descriptors for all available devices.  */
 static struct gomp_device_descr *devices;
@@ -258,7 +258,8 @@ gomp_device_copy (struct gomp_device_descr *devicep,
     {
       gomp_mutex_unlock (&devicep->lock);
       gomp_fatal ("Copying of %s object [%p..%p) to %s object [%p..%p) failed",
-		  src, srcaddr, srcaddr + size, dst, dstaddr, dstaddr + size);
+		  src, srcaddr, (const char *) srcaddr + size,
+		  dst, dstaddr, (char *) dstaddr + size);
     }
 }
 
@@ -278,14 +279,14 @@ goacc_device_copy_async (struct gomp_device_descr *devicep,
 	gomp_fatal ("Copying of %s object [%p..%p)"
 		    " via buffer %s object [%p..%p)"
 		    " to %s object [%p..%p) failed",
-		    src, srcaddr_orig, srcaddr_orig + size,
-		    src, srcaddr, srcaddr + size,
-		    dst, dstaddr, dstaddr + size);
+		    src, srcaddr_orig, (const char *) srcaddr_orig + size,
+		    src, srcaddr, (const char *) srcaddr + size,
+		    dst, dstaddr, (char *) dstaddr + size);
       else
 	gomp_fatal ("Copying of %s object [%p..%p)"
 		    " to %s object [%p..%p) failed",
-		    src, srcaddr, srcaddr + size,
-		    dst, dstaddr, dstaddr + size);
+		    src, srcaddr, (const char *) srcaddr + size,
+		    dst, dstaddr, (char *) dstaddr + size);
     }
 }
 
@@ -1729,7 +1730,8 @@ gomp_map_vars_internal (struct gomp_device_descr *devicep,
 			== (typemask & get_kind (short_mapkind, kinds, i+1))))
 		  {
 		    uintptr_t target = (uintptr_t) hostaddrs[i];
-		    void *devptr = *(void**) hostaddrs[i+1] + sizes[i+1];
+		    void *devptr
+		      = (char *) *(void**) hostaddrs[i+1] + sizes[i+1];
 		    /* Per
 		       <https://inbox.sourceware.org/gcc-patches/87o7pe12ke.fsf@euler.schwinge.homeip.net>
 		       "OpenMP: Handle descriptors in target's firstprivate [PR104949]"
@@ -1925,7 +1927,8 @@ gomp_map_vars_internal (struct gomp_device_descr *devicep,
 			     runtime condition such that for those the kind is
 			     always GOMP_MAP_ZERO_LEN_ARRAY_SECTION.  */
 			  for (j = i; j > 0; j--)
-			    if (*(void**) hostaddrs[i] == hostaddrs[j-1] - sizes[i]
+			    if ((*(void**) hostaddrs[i]
+				 == (char *) hostaddrs[j-1] - sizes[i])
 				&& sizes[j-1] == 0
 				&& (GOMP_MAP_ZERO_LEN_ARRAY_SECTION
 				    == (get_kind (short_mapkind, kinds, j-1)
@@ -3113,8 +3116,6 @@ GOMP_offload_unregister_ver (unsigned version, const void *host_table,
   enum offload_target_type target_type
     = (enum offload_target_type) target_type_;
 
-  int i;
-
   if (GOMP_VERSION_LIB (version) > GOMP_VERSION)
     gomp_fatal ("Library too old for offload (version %u < %u)",
 		GOMP_VERSION, GOMP_VERSION_LIB (version));
@@ -3128,7 +3129,7 @@ GOMP_offload_unregister_ver (unsigned version, const void *host_table,
   gomp_mutex_lock (&register_lock);
 
   /* Unload image from all initialized devices.  */
-  for (i = 0; i < num_devices; i++)
+  for (int i = 0; i < num_devices; i++)
     {
       struct gomp_device_descr *devicep = &devices[i];
       gomp_mutex_lock (&devicep->lock);
@@ -3140,7 +3141,7 @@ GOMP_offload_unregister_ver (unsigned version, const void *host_table,
     }
 
   /* Remove image from array of pending images.  */
-  for (i = 0; i < num_offload_images; i++)
+  for (size_t i = 0; i < num_offload_images; i++)
     if (offload_images[i].target_data == target_data)
       {
 	offload_images[i] = offload_images[--num_offload_images];
@@ -3166,7 +3167,6 @@ GOMP_offload_unregister (const void *host_table, int target_type,
 attribute_hidden void
 gomp_init_device (struct gomp_device_descr *devicep, bool openmp_p)
 {
-  int i;
   if (!devicep->init_device_func (devicep->target_id))
     {
       gomp_mutex_unlock (&devicep->lock);
@@ -3201,7 +3201,7 @@ gomp_init_device (struct gomp_device_descr *devicep, bool openmp_p)
 
 
   /* Load to device all images registered by the moment.  */
-  for (i = 0; i < num_offload_images; i++)
+  for (size_t i = 0; i < num_offload_images; i++)
     {
       struct offload_image_descr *image = &offload_images[i];
       if (image->type == devicep->type)
@@ -3234,10 +3234,8 @@ gomp_unload_device (struct gomp_device_descr *devicep)
 {
   if (devicep->state == GOMP_DEVICE_INITIALIZED)
     {
-      unsigned i;
-
       /* Unload from device all images registered at the moment.  */
-      for (i = 0; i < num_offload_images; i++)
+      for (size_t i = 0; i < num_offload_images; i++)
 	{
 	  struct offload_image_descr *image = &offload_images[i];
 	  if (image->type == devicep->type)
@@ -3906,7 +3904,7 @@ struct cpy_data
 /* Search just mapped reverse-offload data; returns index if found,
    otherwise >= n.  */
 
-static inline int
+static inline size_t
 gomp_map_cdata_lookup_int (struct cpy_data *d, uint64_t *devaddrs,
 			   unsigned short *kinds, uint64_t *sizes, size_t n,
 			   uint64_t tgt_start, uint64_t tgt_end)
@@ -3937,7 +3935,7 @@ gomp_map_cdata_lookup_int (struct cpy_data *d, uint64_t *devaddrs,
   return i;
 }
 
-static inline int
+static inline size_t
 gomp_map_cdata_lookup (struct cpy_data *d, uint64_t *devaddrs,
 		       unsigned short *kinds, uint64_t *sizes,
 		       size_t n, uint64_t tgt_start, uint64_t tgt_end,
@@ -4265,7 +4263,7 @@ gomp_target_rev (uint64_t fn_ptr, uint64_t mapnum, uint64_t devaddrs_ptr,
 			*(uint64_t *) (uintptr_t) (devaddrs[i] + sizes[j]) = 0;
 			continue;
 		      }
-		    int k;
+		    size_t k;
 		    n2 = NULL;
 		    /* Dereference devaddrs[j] to get the device addr.  */
 		    assert (devaddrs[j] - sizes[j] == cdata[i].devaddr);
@@ -4797,7 +4795,7 @@ gomp_target_enter_exit_data_usm (bool map_entering_p,
 		      + cur_node.host_start - n2->host_start);
 	      hostaddr = &addr;
 	    }
-	  devaddr += sizes[i];
+	  devaddr = (char *) devaddr + sizes[i];
 	}
       if (map_entering_p)
 	gomp_copy_host2dev (devicep, NULL, devaddr, hostaddr, size, false,
@@ -6828,7 +6826,7 @@ gomp_target_init (void)
 	next = strchr (cur, ',');
 
 	prefix_len = strlen (prefix);
-	cur_len = next ? next - cur : strlen (cur);
+	cur_len = next ? (size_t) (next - cur) : strlen (cur);
 	suffix_len = strlen (suffix);
 
 	plugin_name = (char *) malloc (prefix_len + cur_len + suffix_len + 1);
@@ -6902,7 +6900,7 @@ gomp_target_init (void)
 		if (saved_num_devs == num_devs)
 		  {
 		    bool found = false;
-		    for (int img = 0; img < num_offload_images; img++)
+		    for (size_t img = 0; img < num_offload_images; img++)
 		      if (current_device.type == offload_images[img].type)
 			found = true;
 		    if (found)

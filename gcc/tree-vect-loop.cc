@@ -1999,6 +1999,11 @@ vect_get_datarefs_in_loop (loop_p loop,
 	    (loop_form_info.number_of_iterations))
 	  record_nowrap_assumptions = false;
 
+	/* Don't record assumptions for nested loops until we can
+	   express assumptions WRT outer loop and their niter.  */
+	if (loop->inner)
+	  record_nowrap_assumptions = false;
+
 	opt_result res = vect_find_stmt_data_reference
 	  (loop, stmt, datarefs, NULL, 0, record_nowrap_assumptions);
 	if (!res)
@@ -2893,6 +2898,8 @@ vect_analyze_loop_1 (class loop *loop, vec_info_shared *shared,
 {
   loop_vec_info loop_vinfo
     = vect_create_loop_vinfo (loop, shared, loop_form_info, orig_loop_vinfo);
+
+  shared->used_vector_modes.empty ();
 
   machine_mode vector_mode = vector_modes[mode_i];
   loop_vinfo->vector_mode = vector_mode;

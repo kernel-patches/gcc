@@ -926,7 +926,7 @@ nvptx_exec (void (*fn), unsigned *dims, void *targ_mem_desc,
 	       the vector-length conservatively, by ignoring
 	       gomp_openacc_dims[GOMP_DIM_VECTOR].  TODO: actually handle
 	       it.  */
-	    int vectors = 0;
+	    unsigned vectors = 0;
 	    /* TODO: limit gomp_openacc_dims[GOMP_DIM_WORKER] such that that
 	       gomp_openacc_dims[GOMP_DIM_WORKER] * actual_vectors does not
 	       exceed targ_fn->max_threads_per_block. */
@@ -956,9 +956,9 @@ nvptx_exec (void (*fn), unsigned *dims, void *targ_mem_desc,
 
 	    if (workers == 0)
 	      {
-		int actual_vectors = (default_dim_p[GOMP_DIM_VECTOR]
-				      ? vectors
-				      : dims[GOMP_DIM_VECTOR]);
+		unsigned actual_vectors = (default_dim_p[GOMP_DIM_VECTOR]
+					   ? vectors
+					   : dims[GOMP_DIM_VECTOR]);
 		workers = blocks / actual_vectors;
 		workers = MAX (workers, 1);
 		/* If we need a per-worker barrier ... .  */
@@ -983,7 +983,7 @@ nvptx_exec (void (*fn), unsigned *dims, void *targ_mem_desc,
   /* Check if the accelerator has sufficient hardware resources to
      launch the offloaded kernel.  */
   if (dims[GOMP_DIM_WORKER] * dims[GOMP_DIM_VECTOR]
-      > targ_fn->max_threads_per_block)
+      > (unsigned) targ_fn->max_threads_per_block)
     {
       const char *msg
 	= ("The Nvidia accelerator has insufficient resources to launch '%s'"
@@ -1579,7 +1579,7 @@ nvptx_do_global_cdtors (CUmodule module, struct ptx_device *ptx_dev,
 	  size_t stack_size = nvptx_stacks_size ();
 	  pthread_mutex_lock (&ptx_dev->omp_stacks.lock);
 	  nvptx_stacks_0 = nvptx_stacks_acquire (ptx_dev, stack_size, 1);
-	  nvptx_stacks_0 += stack_size;
+	  nvptx_stacks_0 = (char *) nvptx_stacks_0 + stack_size;
 	  kargs[0] = &nvptx_stacks_0;
 	}
       r = CUDA_CALL_NOCHECK (cuLaunchKernel,
@@ -2025,7 +2025,7 @@ GOMP_OFFLOAD_is_accessible_ptr (int ord,
 	}
 
       p = (void*)(((uintptr_t)p + 4096) & ~0xfffUL);
-    } while (result && p < ptr + size);
+    } while (result && p < (const void *) ((const char *) ptr + size));
 
   CUDA_CALL_ASSERT (cuCtxPopCurrent, &old_ctx);
   return result;
@@ -2274,8 +2274,8 @@ cuda_memcpy_dev_sanity_check (const void *d1, const void *d2, size_t s)
       GOMP_PLUGIN_error ("invalid device address");
       return false;
     }
-  if ((void *)(d1 + s) > (void *)(pb1 + ps1)
-      || (void *)(d2 + s) > (void *)(pb2 + ps2))
+  if ((CUdeviceptr) d1 + s > pb1 + ps1
+      || (CUdeviceptr) d2 + s > pb2 + ps2)
     {
       GOMP_PLUGIN_error ("invalid size");
       return false;
@@ -2311,7 +2311,7 @@ cuda_memcpy_sanity_check (const void *h, const void *d, size_t s)
       GOMP_PLUGIN_error ("invalid host or device address");
       return false;
     }
-  if ((void *)(d + s) > (void *)(pb + ps))
+  if ((CUdeviceptr) d + s > pb + ps)
     {
       GOMP_PLUGIN_error ("invalid size");
       return false;

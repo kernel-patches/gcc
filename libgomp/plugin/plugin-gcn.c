@@ -563,7 +563,7 @@ struct module_info
   struct kernel_info *init_array_func, *fini_array_func;
 
   /* Number of kernels in this module.  */
-  int kernel_count;
+  unsigned kernel_count;
   /* An array of kernel_info structures describing each kernel in this
      module.  */
   struct kernel_info kernels[];
@@ -655,8 +655,8 @@ static bool support_cpu_devices;
 
 /* Runtime dimension overrides.  Zero indicates default.  */
 
-static int override_x_dim = 0;
-static int override_z_dim = 0;
+static uint32_t override_x_dim = 0;
+static uint32_t override_z_dim = 0;
 
 /* }}}  */
 /* {{{ Debug & Diagnostic  */
@@ -1382,7 +1382,7 @@ parse_target_attributes (void **input,
 	}
       else if (gcn_teams > 0 && gcn_threads <= 0)
 	{
-	  int max_threads = gfx900_workaround_p ? 4 : 16;
+	  uint32_t max_threads = gfx900_workaround_p ? 4 : 16;
 
 	  /* Auto-scale the number of threads with the number of teams.  */
 	  def->gdims[0] = gcn_teams;
@@ -1425,8 +1425,7 @@ parse_target_attributes (void **input,
     GOMP_PLUGIN_fatal ("Invalid number of dimensions (%u)", kla->ndim);
 
   GCN_DEBUG ("GOMP_OFFLOAD_run called with %u dimensions:\n", kla->ndim);
-  unsigned i;
-  for (i = 0; i < kla->ndim; i++)
+  for (uint32_t i = 0; i < kla->ndim; i++)
     {
       GCN_DEBUG ("  Dimension %u: grid size %u and group size %u\n", i,
 		 kla->gdims[i], kla->wdims[i]);
@@ -1694,7 +1693,7 @@ init_hsa_context (bool probe)
   int printed = snprintf (hsa_context.driver_version_s, len,
 			  "HSA Runtime %hu.%hu", (unsigned short int)major,
 			  (unsigned short int)minor);
-  if (printed >= len)
+  if ((size_t) printed >= len)
     GCN_WARNING ("HSA runtime version string was truncated."
 		 "Version %hu.%hu is too long.", (unsigned short int)major,
 		 (unsigned short int)minor);
@@ -2239,7 +2238,7 @@ prepare_kernel_dispatch (struct kernel_dispatch *shadow,
       /* Divide the LDS between the number of running teams.
 	 Allocate not less than is defined in the kernel metadata.  */
       int teams_per_cu = num_teams / get_cu_count (agent);
-      int LDS_per_team = (teams_per_cu ? 65536 / teams_per_cu : 65536);
+      uint32_t LDS_per_team = (teams_per_cu ? 65536 / teams_per_cu : 65536);
       shadow->group_segment_size
 	= (kernel->group_segment_size > LDS_per_team
 	   ? kernel->group_segment_size
@@ -2493,11 +2492,11 @@ run_kernel (struct gomp_offload_session *session,
      registers available to run the kernels together.  */
   if (kla->ndim == 3)
     {
-      int max_threads = kernel_waves_per_cu (agent, kernel);
+      uint32_t max_threads = kernel_waves_per_cu (agent, kernel);
       if (kla->gdims[2] > max_threads)
 	{
-	  GCN_WARNING ("Too many registers required to support %d"
-		       " threads/workers per team/gang - reducing to %d"
+	  GCN_WARNING ("Too many registers required to support %u"
+		       " threads/workers per team/gang - reducing to %u"
 		       " threads/workers.\n",
 		       kla->gdims[2], max_threads);
 	  kla->gdims[2] = max_threads;
@@ -2507,22 +2506,21 @@ run_kernel (struct gomp_offload_session *session,
   GCN_DEBUG ("GCN launch on queue: %d:%d\n", kernel->agent->device_id,
 	     (aq ? aq->id : 0));
   GCN_DEBUG ("GCN launch attribs: gdims:[");
-  int i;
-  for (i = 0; i < kla->ndim; ++i)
+  for (uint32_t i = 0; i < kla->ndim; ++i)
     {
       if (i)
 	DEBUG_PRINT (", ");
       DEBUG_PRINT ("%u", kla->gdims[i]);
     }
   DEBUG_PRINT ("], normalized gdims:[");
-  for (i = 0; i < kla->ndim; ++i)
+  for (uint32_t i = 0; i < kla->ndim; ++i)
     {
       if (i)
 	DEBUG_PRINT (", ");
       DEBUG_PRINT ("%u", kla->gdims[i] / kla->wdims[i]);
     }
   DEBUG_PRINT ("], wdims:[");
-  for (i = 0; i < kla->ndim; ++i)
+  for (uint32_t i = 0; i < kla->ndim; ++i)
     {
       if (i)
 	DEBUG_PRINT (", ");
@@ -2553,8 +2551,8 @@ run_kernel (struct gomp_offload_session *session,
 
   /* Do not allow the dimensions to be overridden when running
      constructors or destructors.  */
-  int override_x = kernel->kind == KIND_UNKNOWN ? 0 : override_x_dim;
-  int override_z = kernel->kind == KIND_UNKNOWN ? 0 : override_z_dim;
+  uint32_t override_x = kernel->kind == KIND_UNKNOWN ? 0 : override_x_dim;
+  uint32_t override_z = kernel->kind == KIND_UNKNOWN ? 0 : override_z_dim;
 
   hsa_kernel_dispatch_packet_t *packet;
   packet = ((hsa_kernel_dispatch_packet_t *) command_q->base_address)
@@ -2932,8 +2930,7 @@ destroy_hsa_program (struct agent_info *agent)
 
   if (agent->module)
     {
-      int i;
-      for (i = 0; i < agent->module->kernel_count; i++)
+      for (unsigned i = 0; i < agent->module->kernel_count; i++)
 	agent->module->kernels[i].initialized = false;
 
       if (agent->module->heap)
@@ -2971,8 +2968,7 @@ destroy_module (struct module_info *module, bool locked)
     }
   module->constructors_run_p = false;
 
-  int i;
-  for (i = 0; i < module->kernel_count; i++)
+  for (unsigned i = 0; i < module->kernel_count; i++)
     if (pthread_mutex_destroy (&module->kernels[i].init_mutex))
       {
 	GOMP_PLUGIN_error ("Failed to destroy a GCN kernel initialization "
@@ -3576,7 +3572,7 @@ managed_heap_create (struct agent_info *agent, size_t size)
 			   " please update your drivers and/or kernel");
     }
 
-  addrhint = new_pages + size;
+  addrhint = (char *) new_pages + size;
 
   /* Initialize a new Managed memory heap, or add the new memory into an
      existing Managed memory heap.  */
@@ -4128,7 +4124,7 @@ GOMP_OFFLOAD_load_image (int ord, unsigned version, const void *target_data,
   struct addr_pair *pair;
   struct module_info *module;
   struct kernel_info *kernel;
-  int kernel_count = image_desc->kernel_count;
+  unsigned kernel_count = image_desc->kernel_count;
   unsigned ind_func_count = GOMP_VERSION_SUPPORTS_INDIRECT_FUNCS (version)
 			      ? image_desc->ind_func_count : 0;
   unsigned var_count = image_desc->global_variable_count;
@@ -4148,7 +4144,7 @@ GOMP_OFFLOAD_load_image (int ord, unsigned version, const void *target_data,
       && !destroy_hsa_program (agent))
     return -1;
 
-  GCN_DEBUG ("Encountered %d kernels in an image\n", kernel_count);
+  GCN_DEBUG ("Encountered %u kernels in an image\n", kernel_count);
   GCN_DEBUG ("Encountered %d indirect functions in an image\n", ind_func_count);
   GCN_DEBUG ("Encountered %u global variables in an image\n", var_count);
   GCN_DEBUG ("Expect %d other variables in an image\n", other_count);
@@ -4748,11 +4744,12 @@ GOMP_OFFLOAD_memcpy2d (int dst_ord, int src_ord, size_t dim1_size,
       struct agent_info *agent = get_agent_info (src_ord);
       copy_agent = agent->id;
     }
+  void *host_ptr_first_elem = (char *) host_ptr + first_elem_offset_host;
 
   void *agent_ptr;
 
   hsa_status_t status
-    = hsa_fns.hsa_amd_memory_lock_fn (host_ptr + first_elem_offset_host,
+    = hsa_fns.hsa_amd_memory_lock_fn (host_ptr_first_elem,
 				      bounded_size_host, NULL, 0, &agent_ptr);
   /* We can't lock the host memory: don't give up though, we might still be
      able to use the slow path in our caller.  So, don't make this an
@@ -4775,13 +4772,13 @@ GOMP_OFFLOAD_memcpy2d (int dst_ord, int src_ord, size_t dim1_size,
 
   if (dir == hsaHostToDevice)
     {
-      srcpp.base = agent_ptr - first_elem_offset_host;
+      srcpp.base = (char *) agent_ptr - first_elem_offset_host;
       dstpp.base = dst;
     }
   else
     {
       srcpp.base = (void *) src;
-      dstpp.base = agent_ptr - first_elem_offset_host;
+      dstpp.base = (char *) agent_ptr - first_elem_offset_host;
     }
 
   srcpp.pitch = src_dim1_size;
@@ -4820,7 +4817,7 @@ GOMP_OFFLOAD_memcpy2d (int dst_ord, int src_ord, size_t dim1_size,
   hsa_fns.hsa_signal_destroy_fn (completion_signal);
 
 unlock:
-  status = hsa_fns.hsa_amd_memory_unlock_fn (host_ptr + first_elem_offset_host);
+  status = hsa_fns.hsa_amd_memory_unlock_fn (host_ptr_first_elem);
   if (status != HSA_STATUS_SUCCESS)
     hsa_fatal ("Could not unlock host memory", status);
 
@@ -4923,11 +4920,12 @@ GOMP_OFFLOAD_memcpy3d (int dst_ord, int src_ord, size_t dim2_size,
       struct agent_info *agent = get_agent_info (src_ord);
       copy_agent = agent->id;
     }
+  void *host_ptr_first_elem = (char *) host_ptr + first_elem_offset_host;
 
   void *agent_ptr;
 
   hsa_status_t status
-    = hsa_fns.hsa_amd_memory_lock_fn (host_ptr + first_elem_offset_host,
+    = hsa_fns.hsa_amd_memory_lock_fn (host_ptr_first_elem,
 				      bounded_size_host, NULL, 0, &agent_ptr);
   /* We can't lock the host memory: don't give up though, we might still be
      able to use the slow path in our caller (maybe even with iterated memcpy2d
@@ -4950,13 +4948,13 @@ GOMP_OFFLOAD_memcpy3d (int dst_ord, int src_ord, size_t dim2_size,
 
   if (dir == hsaHostToDevice)
     {
-      srcpp.base = agent_ptr - first_elem_offset_host;
+      srcpp.base = (char *) agent_ptr - first_elem_offset_host;
       dstpp.base = dst;
     }
   else
     {
       srcpp.base = (void *) src;
-      dstpp.base = agent_ptr - first_elem_offset_host;
+      dstpp.base = (char *) agent_ptr - first_elem_offset_host;
     }
 
   /* Pitch is measured in bytes.  */
@@ -5007,7 +5005,7 @@ GOMP_OFFLOAD_memcpy3d (int dst_ord, int src_ord, size_t dim2_size,
   hsa_fns.hsa_signal_destroy_fn (completion_signal);
 
 unlock:
-  status = hsa_fns.hsa_amd_memory_unlock_fn (host_ptr + first_elem_offset_host);
+  status = hsa_fns.hsa_amd_memory_unlock_fn (host_ptr_first_elem);
   if (status != HSA_STATUS_SUCCESS)
     hsa_fatal ("Could not unlock host memory", status);
 
@@ -5132,14 +5130,14 @@ GOMP_OFFLOAD_memset (int ord, void *ptr, int val, size_t count)
   if (count == 0)
     return true;
 
-  ptr += before;
+  ptr = (char *) ptr + before;
 
   uint32_t values;
   values = v8 | (v8 << 8) | (v8 << 16) | (v8 << 24);
   status = hsa_fns.hsa_amd_memory_fill_fn (ptr, values, count / 4);
   if (tail && status == HSA_STATUS_SUCCESS)
     {
-      ptr += count - tail;
+      ptr = (char *) ptr + (count - tail);
       status = hsa_fns.hsa_memory_copy_fn (ptr, &values, tail);
     }
   if (status == HSA_STATUS_SUCCESS)
@@ -5675,7 +5673,7 @@ host_memory_is_accessible (hsa_agent_t agent, const void *ptr, size_t size)
 
       p = (void*)(((uintptr_t)p + 4096) & ~0xfffUL);
       remaining = size - ((uintptr_t)p - (uintptr_t)ptr);
-    } while (p < ptr + size);
+    } while (p < (const void *) ((const char *) ptr + size));
 
   /* All pages were accessible.  */
   return ACCESSIBLE;
