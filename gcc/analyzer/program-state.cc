@@ -827,7 +827,7 @@ sm_state_map::on_unknown_change (const symbolic::value_node &val,
 	      {
 		const region *changed_reg = init_sval->get_region ();
 		const region *changed_key = init_key->get_region ();
-		if (changed_key->get_base_region () == changed_reg)
+		if (changed_key->get_cluster_region () == changed_reg)
 		  svals_to_unset.add (key);
 	      }
 	}
@@ -1385,7 +1385,7 @@ program_state::prune_for_point (exploded_graph &eg,
 		      continue;
 		    }
 
-		  new_state.m_region_model->purge_region (reg);
+		  new_state.m_region_model->purge_cluster_region (*reg);
 		  num_ssas_purged++;
 		}
 	    }
@@ -1416,7 +1416,7 @@ program_state::prune_for_point (exploded_graph &eg,
 			continue;
 		      }
 
-		    new_state.m_region_model->purge_region (reg);
+		    new_state.m_region_model->purge_cluster_region (*reg);
 		    num_decls_purged++;
 		  }
 	    }
@@ -1634,7 +1634,7 @@ liveness_context::set_known_liveness_for_node (const symbolic::value_node &n,
   if (is_live)
     if (auto *sval = n.dyn_cast_svalue ())
       if (auto *sym_ptr = sval->maybe_get_symbolic_pointer ())
-	m_known_base_regions.insert (&sym_ptr->get_base_region ());
+	m_known_base_regions.insert (&sym_ptr->get_cluster_region ());
 }
 
 void
@@ -1759,7 +1759,7 @@ program_state::detect_leaks (const program_state &src_state,
   for (const svalue *sval : dead_svals)
     if (auto *sym_ptr = sval->maybe_get_symbolic_pointer ())
       {
-	const region &reg = sym_ptr->get_base_region ();
+	const cluster_region &reg = sym_ptr->get_cluster_region ();
 	if (reg.get_kind () == RK_HEAP_ALLOCATED)
 	  dest_state.m_region_model->unset_dynamic_extents (&reg);
       }

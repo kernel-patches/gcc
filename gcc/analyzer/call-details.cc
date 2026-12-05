@@ -335,7 +335,8 @@ call_details::get_arg_string_literal (unsigned idx) const
 {
   const svalue *str_arg = get_arg_svalue (idx);
   if (auto *sym_ptr = str_arg->maybe_get_symbolic_pointer ())
-    if (const string_region *string_reg = sym_ptr->get_base_region ().dyn_cast_string_region ())
+    if (const string_region *string_reg
+	  = sym_ptr->get_cluster_region ().dyn_cast_string_region ())
       {
 	tree string_cst = string_reg->get_string_cst ();
 	return TREE_STRING_POINTER (string_cst);
@@ -572,7 +573,7 @@ call_details::complain_about_overlap (unsigned arg_idx_a,
   const region *arg_b_reg = model->deref_rvalue (arg_b_ptr_sval,
 						 get_arg_tree (arg_idx_b),
 						 ctxt);
-  if (arg_a_reg->get_base_region () != arg_b_reg->get_base_region ())
+  if (arg_a_reg->get_cluster_region () != arg_b_reg->get_cluster_region ())
     return;
 
   auto &byte_mgr = mgr->get_node_manager ().get_scalars ().get_bytes ();

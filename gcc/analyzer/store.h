@@ -764,7 +764,7 @@ public:
   void clobber_region (const region *reg,
 		       baseline_state bs,
 		       region_model_manager &rmm);
-  void purge_region (const region *reg);
+  void purge_cluster_region (const cluster_region &cluster_reg);
   void mark_region_as_unknown (const region *reg,
 			       uncertainty_t *uncertainty,
 			       const region_model &model);
@@ -775,7 +775,6 @@ public:
   binding_cluster *
   get_or_create_cluster (const region *base_reg,
 			 baseline_state bs);
-  void purge_cluster (const region *base_reg);
 
   template <typename T>
   void for_each_cluster (void (*cb) (const cluster_region &cluster_reg,
@@ -812,9 +811,10 @@ public:
   cluster_map_t::iterator begin () const { return m_cluster_map.begin (); }
   cluster_map_t::iterator end () const { return m_cluster_map.end (); }
 
-  tristate eval_alias (const region *base_reg_a,
-		       const region *base_reg_b,
-		       const region_model &model) const;
+  tristate
+  eval_alias (const cluster_region &cluster_reg_a,
+	      const cluster_region &cluster_reg_b,
+	      const region_model &model) const;
 
   void canonicalize ();
   void loop_replay_fixup (const store *other_store,
@@ -849,9 +849,10 @@ private:
   get_baseline_contents (const cluster_region &cluster_reg,
 			 baseline_state bs) const;
 
-  tristate eval_alias_1 (const region *base_reg_a,
-			 const region *base_reg_b,
-			 const region_model &model) const;
+  tristate
+  eval_alias_1 (const cluster_region &cluster_reg_a,
+		const cluster_region &cluster_reg_b,
+		const region_model &model) const;
 
   symbolic::node_manager &m_node_mgr;
 

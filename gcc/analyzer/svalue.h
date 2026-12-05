@@ -167,7 +167,8 @@ public:
      per-type and thus it's meaningless for them to "have state".  */
   virtual bool can_have_associated_state_p () const { return true; }
 
-  const region *maybe_get_deref_base_region () const;
+  const cluster_region *
+  maybe_get_deref_cluster_region () const;
 
   bool maybe_print_for_user (pretty_printer *pp,
 			     const region_model &model,
@@ -269,10 +270,6 @@ public:
 
   const symbolic::pointer &
   get_symbolic_pointer () const { return m_ptr; }
-
-  /* Deprecated (poor terminology); use get_cluster_region instead.  */
-  const cluster_region &
-  get_base_region () const { return m_ptr.get_cluster_region (); }
 
   const cluster_region &
   get_cluster_region () const { return m_ptr.get_cluster_region (); }

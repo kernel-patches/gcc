@@ -140,10 +140,10 @@ region::maybe_get_frame_region () const
 bool
 region::can_have_initial_svalue_p () const
 {
-  const region *base_reg = get_base_region ();
+  const cluster_region *cluster_reg = get_cluster_region ();
 
   /* Check for memory spaces that are uninitialized by default.  */
-  memory_space mem_space = base_reg->get_memory_space ();
+  memory_space mem_space = cluster_reg->get_memory_space ();
   switch (mem_space)
     {
     default:
@@ -162,7 +162,7 @@ region::can_have_initial_svalue_p () const
       return false;
 
     case memory_space::stack:
-      if (tree decl = base_reg->maybe_get_decl ())
+      if (tree decl = cluster_reg->maybe_get_decl ())
 	{
 	  /* See the assertion in frame_region::get_region_for_local for the
 	     tree codes we need to handle here.  */
@@ -214,7 +214,7 @@ region::get_initial_value_at_main (region_model_manager *mgr) const
 const svalue *
 region::calc_initial_value_at_main (region_model_manager *mgr) const
 {
-  if (auto decl_reg = get_base_region ()->dyn_cast_decl_region ())
+  if (auto decl_reg = get_cluster_region ()->dyn_cast_decl_region ())
     {
       /* Attempt to get the initializer value for base_reg.  */
       if (const svalue *base_reg_init
@@ -632,7 +632,7 @@ region::calc_memory_range (symbolic::node_manager &mgr) const
     size = &bit_mgr.get_unknown ();
 
   return symbolic::memory_range
-    (mem_offset.get_base_region (),
+    (mem_offset.get_cluster_region (),
      symbolic_bit_range (mem_offset.get_bit_offset (), *size));
 }
 
@@ -1321,7 +1321,7 @@ symbolic_region::calc_memory_space (const region &parent,
 				    const svalue &sval_ptr)
 {
   if (auto *sym_ptr = sval_ptr.maybe_get_symbolic_pointer ())
-    return sym_ptr->get_base_region ().get_memory_space ();
+    return sym_ptr->get_cluster_region ().get_memory_space ();
   return parent.get_memory_space ();
 }
 

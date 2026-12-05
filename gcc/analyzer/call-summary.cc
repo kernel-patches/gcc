@@ -82,8 +82,8 @@ call_summary::get_user_facing_desc (pretty_printer *pp) const
 	      {
 		const pointer_svalue *ptr_sval
 		  = as_a <const pointer_svalue *> (result_sval);
-		const region *base_reg = &ptr_sval->get_base_region ();
-		switch (base_reg->get_kind ())
+		const region *cluster_reg = &ptr_sval->get_cluster_region ();
+		switch (cluster_reg->get_kind ())
 		  {
 		  default:
 		    break;
@@ -238,13 +238,14 @@ call_summary_replay::convert_svalue_from_summary_1 (const svalue *summary_sval)
 	  = as_a <const pointer_svalue *> (summary_sval);
 	auto &summary_sym_ptr = region_summary_sval->get_symbolic_pointer ();
 
-	const region *caller_base_reg
-	  = convert_region_from_summary (&summary_sym_ptr.get_base_region ());
-	if (!caller_base_reg)
+	const region *cluster_reg_in_caller
+	  = convert_region_from_summary
+	      (&summary_sym_ptr.get_cluster_region ());
+	if (!cluster_reg_in_caller)
 	  return nullptr;
 	const cluster_region *caller_cluster_reg
-	  = caller_base_reg->get_cluster_region ();
-	if (caller_cluster_reg != caller_base_reg)
+	  = cluster_reg_in_caller->get_cluster_region ();
+	if (caller_cluster_reg != cluster_reg_in_caller)
 	  return nullptr;
 	auto *caller_byte_offset
 	  = convert_scalar_from_summary (summary_sym_ptr.get_byte_offset ());
@@ -706,7 +707,8 @@ convert_bit_contents_from_summary (const symbolic::bit_contents &summary_bc)
 	   rather than at its baseline.  */
 	region_model *caller_model = get_caller_model ();
 	auto *caller_cluster
-	  = caller_model->get_store ()->get_cluster (&caller_mem_offset.get_base_region ());
+	  = caller_model->get_store ()->get_cluster
+	      (&caller_mem_offset.get_cluster_region ());
 	if (!caller_cluster)
 	  return nullptr;
 	auto &caller_bc = caller_cluster->get_bit_contents ();

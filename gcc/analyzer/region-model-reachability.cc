@@ -120,26 +120,25 @@ reachable_regions::add (const region *reg, bool is_mutable)
 {
   gcc_assert (reg);
 
-  const cluster_region *base_reg
-    = const_cast <cluster_region *> (reg->get_base_region ());
-  gcc_assert (base_reg);
+  const cluster_region *cluster_reg = reg->get_cluster_region ();
+  gcc_assert (cluster_reg);
 
   /* Bail out if this cluster is already in the sets at the IS_MUTABLE
      level of mutability.  */
-  if (!is_mutable && m_reachable_base_regs.contains (base_reg))
+  if (!is_mutable && m_reachable_base_regs.contains (cluster_reg))
     return;
-  m_reachable_base_regs.add (base_reg);
+  m_reachable_base_regs.add (cluster_reg);
 
   if (is_mutable)
     {
-      if (m_mutable_base_regs.contains (base_reg))
+      if (m_mutable_base_regs.contains (cluster_reg))
 	return;
       else
-	m_mutable_base_regs.add (base_reg);
+	m_mutable_base_regs.add (cluster_reg);
     }
 
   /* Add values within the cluster.  If any are pointers, add the pointee.  */
-  if (binding_cluster *bind_cluster = m_store->get_cluster (base_reg))
+  if (binding_cluster *bind_cluster = m_store->get_cluster (cluster_reg))
     {
       bind_cluster->for_each_value
 	([] (const symbolic::value_node &val,
@@ -200,7 +199,7 @@ reachable_regions::handle_value (const symbolic::value_node &val)
 	    {
 	      m_mutable_svals.insert (sval);
 	    }
-	  add (&ptr->get_base_region (), ptr_is_mutable);
+	  add (&ptr->get_cluster_region (), ptr_is_mutable);
 	}
       if (const svalue *cast = sval->maybe_undo_cast ())
 	handle_value (*cast);
@@ -260,8 +259,8 @@ reachable_regions::handle_parm (const svalue *sval, tree param_type)
     m_mutable_svals.insert (sval);
   else
     m_reachable_svals.insert (sval);
-  if (const region *base_reg = sval->maybe_get_deref_base_region ())
-    add (base_reg, is_mutable);
+  if (const region *cluster_reg = sval->maybe_get_deref_cluster_region ())
+    add (cluster_reg, is_mutable);
   if (auto *sval_from_bv = sval->dyn_cast_svalue_from_bit_vector ())
     {
       auto &bv = sval_from_bv->get_bit_vector ();
