@@ -129,6 +129,9 @@ tree gfor_fndecl_system_clock8;
 tree gfor_fndecl_ieee_procedure_entry;
 tree gfor_fndecl_ieee_procedure_exit;
 
+/* OpenMP runtime routine used by the DO CONCURRENT lowering.  */
+tree gfor_fndecl_omp_target_is_present;
+
 /* Coarray run-time library function decls.  */
 tree gfor_fndecl_caf_init;
 tree gfor_fndecl_caf_finalize;
@@ -1067,7 +1070,10 @@ gfc_build_qualified_array (tree decl, gfc_symbol * sym)
 
   gcc_assert (GFC_ARRAY_TYPE_P (type));
   procns = gfc_find_proc_namespace (sym->ns);
+  /* An FL_LABEL proc_name marks a DO CONCURRENT LOCAL copy, which
+     belongs to the current function.  */
   nest = (procns->proc_name->backend_decl != current_function_decl)
+	 && procns->proc_name->attr.flavor != FL_LABEL
 	 && !sym->attr.contained;
 
   /* A dummy coarray already has its hidden token argument.  */
@@ -2086,7 +2092,8 @@ gfc_get_symbol_decl (gfc_symbol * sym)
      of their associated target.  */
   if (sym->ts.type == BT_CHARACTER
       && TREE_CODE (length) != INTEGER_CST
-      && TREE_CODE (sym->ts.u.cl->backend_decl) != INDIRECT_REF)
+      && TREE_CODE (sym->ts.u.cl->backend_decl) != INDIRECT_REF
+      && !(DECL_P (length) && DECL_CONTEXT (length)))
     {
       length = fold_convert (gfc_charlen_type_node, length);
       gfc_finish_var_decl (length, sym);
@@ -3584,7 +3591,12 @@ gfc_get_fake_result_decl (gfc_symbol * sym, int parent_flag)
       else
 	length = sym->ts.u.cl->backend_decl;
       if (VAR_P (length) && DECL_CONTEXT (length) == NULL_TREE)
-	gfc_add_decl_to_function (length);
+	{
+	  if (parent_flag)
+	    gfc_add_decl_to_parent_function (length);
+	  else
+	    gfc_add_decl_to_function (length);
+	}
     }
 
   if (gfc_return_by_reference (sym))
@@ -3597,7 +3609,16 @@ gfc_get_fake_result_decl (gfc_symbol * sym, int parent_flag)
 
       TREE_USED (decl) = 1;
       if (sym->as)
-	decl = gfc_build_dummy_array_decl (sym, decl);
+	{
+	  /* attr.contained keeps the bounds of a module function's result
+	     in the function; from its contained procedures, that function
+	     is the parent.  */
+	  unsigned contained = sym->attr.contained;
+	  if (parent_flag)
+	    sym->attr.contained = 0;
+	  decl = gfc_build_dummy_array_decl (sym, decl);
+	  sym->attr.contained = contained;
+	}
     }
   else
     {
@@ -4305,6 +4326,11 @@ gfc_build_builtin_function_decls (void)
     ppvoid_type_node, ppvoid_type_node);
   DECL_PURE_P (gfor_fndecl_associated) = 1;
   TREE_NOTHROW (gfor_fndecl_associated) = 1;
+
+  if (flag_openmp)
+    gfor_fndecl_omp_target_is_present = gfc_build_library_function_decl (
+	get_identifier ("omp_target_is_present"), integer_type_node, 2,
+	const_ptr_type_node, integer_type_node);
 
   /* Coarray library calls.  */
   if (flag_coarray == GFC_FCOARRAY_LIB)

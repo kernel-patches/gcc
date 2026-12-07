@@ -11620,7 +11620,8 @@ output_comdat_type_unit (comdat_type_node *node,
     sprintf (tmp + 3 + i * 2, "%02x", node->signature[i] & 0xff);
   comdat_key = get_identifier (tmp);
   targetm.asm_out.named_section (secname,
-                                 SECTION_DEBUG | SECTION_LINKONCE,
+                                 SECTION_DEBUG | SECTION_LINKONCE
+                                 | (early_lto_debug ? SECTION_EXCLUDE : 0),
                                  comdat_key);
 #else
   tmp = XALLOCAVEC (char, 18 + DWARF_TYPE_SIGNATURE_SIZE * 2);
@@ -32969,13 +32970,12 @@ dwarf2out_finish (const char *filename)
        || btf_debuginfo_p ()) && lang_GNU_C ())
     ctf_debug_finish ();
 
+  /* Skip finalizing the DIE tree if neither DWARF nor CodeView needs it.  */
+  if (!dwarf_debuginfo_p ()
 #ifdef CODEVIEW_DEBUGGING_INFO
-  if (codeview_debuginfo_p ())
-    codeview_debug_finish ();
+      && !codeview_debuginfo_p ()
 #endif
-
-  /* Skip emitting DWARF if not required.  */
-  if (!dwarf_debuginfo_p ())
+     )
     return;
 
   /* Flush out any latecomers to the limbo party.  */
@@ -33051,6 +33051,15 @@ dwarf2out_finish (const char *filename)
     resolve_addr (ctnode->root_die);
   resolve_addr (comp_unit_die ());
   move_marked_base_types ();
+
+#ifdef CODEVIEW_DEBUGGING_INFO
+  if (codeview_debuginfo_p ())
+    {
+      codeview_debug_finish ();
+      if (!dwarf_debuginfo_p ())
+	return;
+    }
+#endif
 
   if (dump_file)
     {
