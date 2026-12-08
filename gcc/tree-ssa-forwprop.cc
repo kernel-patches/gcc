@@ -5479,7 +5479,8 @@ simplify_vector_constructor (gimple_stmt_iterator *gsi)
 
   orig[0] = NULL;
   orig[1] = NULL;
-  tree orig_elem_type[2] = {};
+  tree orig_elem_type = NULL_TREE;
+  bool elem_sign_mismatch = false;
   conv_code = ERROR_MARK;
   bool maybe_ident = true;
   bool maybe_blend[2] = { true, true };
@@ -5539,9 +5540,15 @@ simplify_vector_constructor (gimple_stmt_iterator *gsi)
 	      orig[j] = ref;
 	      /* Track what element type was actually extracted (which may
 		 differ in signedness from the vector's element type due to
-		 tree_nop_conversion_p).  */
-	      if (!orig_elem_type[j])
-		orig_elem_type[j] = TREE_TYPE (op1);
+		 tree_nop_conversion_p).  The first extraction is always
+		 from ORIG[0]; remember whether a later one, from either
+		 vector, differs in signedness.  A vector type has the
+		 signedness of its element type.  */
+	      if (!orig_elem_type)
+		orig_elem_type = TREE_TYPE (op1);
+	      else if (TYPE_UNSIGNED (TREE_TYPE (op1))
+		       != TYPE_UNSIGNED (orig_elem_type))
+		elem_sign_mismatch = true;
 	      if (elem != i || j != 0)
 		maybe_ident = false;
 	      if (elem != i)
@@ -5612,6 +5619,12 @@ simplify_vector_constructor (gimple_stmt_iterator *gsi)
   if (! orig[0]
       || ! VECTOR_TYPE_P (TREE_TYPE (orig[0])))
     return false;
+
+  /* A conversion of the permuted vector converts every element with the
+     signedness of ORIG_ELEM_TYPE, which is wrong if the elements were
+     extracted with different signedness.  */
+  if (conv_code != ERROR_MARK && elem_sign_mismatch)
+    return false;
   refnelts = TYPE_VECTOR_SUBPARTS (TREE_TYPE (orig[0])).to_constant ();
   /* We currently do not handle larger destination vectors.  */
   if (refnelts < nelts)
@@ -5626,11 +5639,11 @@ simplify_vector_constructor (gimple_stmt_iterator *gsi)
   tree perm_eltype = TREE_TYPE (TREE_TYPE (orig[0]));
   bool sign_change_p = false;
   if (conv_code != ERROR_MARK
-      && orig_elem_type[0]
-      && TYPE_SIGN (orig_elem_type[0]) != TYPE_SIGN (perm_eltype))
+      && orig_elem_type
+      && TYPE_SIGN (orig_elem_type) != TYPE_SIGN (perm_eltype))
     {
       perm_eltype = signed_or_unsigned_type_for
-	(TYPE_UNSIGNED (orig_elem_type[0]), perm_eltype);
+	(TYPE_UNSIGNED (orig_elem_type), perm_eltype);
       sign_change_p = true;
     }
   tree conv_src_type = build_vector_type (perm_eltype, nelts);
@@ -5671,8 +5684,8 @@ simplify_vector_constructor (gimple_stmt_iterator *gsi)
 	  if (CONVERT_EXPR_CODE_P (conv_code)
 	      && (2 * TYPE_PRECISION (TREE_TYPE (TREE_TYPE (orig[0])))
 		  == TYPE_PRECISION (TREE_TYPE (type)))
-	      && orig_elem_type[0]
-	      && useless_type_conversion_p (orig_elem_type[0],
+	      && orig_elem_type
+	      && useless_type_conversion_p (orig_elem_type,
 					    TREE_TYPE (TREE_TYPE (orig[0])))
 	      && mode_for_vector (as_a <scalar_mode>
 				  (TYPE_MODE (TREE_TYPE (TREE_TYPE (orig[0])))),
@@ -5713,8 +5726,8 @@ simplify_vector_constructor (gimple_stmt_iterator *gsi)
 	  else if (CONVERT_EXPR_CODE_P (conv_code)
 		   && (TYPE_PRECISION (TREE_TYPE (TREE_TYPE (orig[0])))
 		       == 2 * TYPE_PRECISION (TREE_TYPE (type)))
-		   && orig_elem_type[0]
-		   && useless_type_conversion_p (orig_elem_type[0],
+		   && orig_elem_type
+		   && useless_type_conversion_p (orig_elem_type,
 						 TREE_TYPE (TREE_TYPE (orig[0])))
 		   && mode_for_vector (as_a <scalar_mode>
 				         (TYPE_MODE
@@ -6114,11 +6127,13 @@ optimize_vector_load (gimple_stmt_iterator *gsi)
 	  location_t loc = gimple_location (use_stmt);
 	  gimple_set_location (new_stmt, loc);
 	  gimple_set_vuse (new_stmt, vuse);
+	  gimple_set_uid (new_stmt, gimple_uid (stmt));
 	  gsi_insert_before (gsi, new_stmt, GSI_SAME_STMT);
 	  /* Perform scalar promotion.  */
 	  new_stmt = gimple_build_assign (gimple_assign_lhs (use_stmt),
 					  NOP_EXPR, tem);
 	  gimple_set_location (new_stmt, loc);
+	  gimple_set_uid (new_stmt, gimple_uid (stmt));
 	  gsi_insert_before (gsi, new_stmt, GSI_SAME_STMT);
 	}
       else
@@ -6134,6 +6149,7 @@ optimize_vector_load (gimple_stmt_iterator *gsi)
 	  location_t loc = gimple_location (use_stmt);
 	  gimple_set_location (new_stmt, loc);
 	  gimple_set_vuse (new_stmt, vuse);
+	  gimple_set_uid (new_stmt, gimple_uid (stmt));
 	  gsi_insert_before (gsi, new_stmt, GSI_SAME_STMT);
 	}
       gimple_stmt_iterator gsi2 = gsi_for_stmt (use_stmt);
@@ -6295,7 +6311,9 @@ recognise_vec_perm_simplify_seq (gassign *stmt, vec_perm_simplify_seq *seq)
   tree v_2_sel = gimple_assign_rhs3 (v_2_stmt);
   if (v_in != gimple_assign_rhs2 (v_1_stmt)
       || v_in != gimple_assign_rhs1 (v_2_stmt)
-      || v_in != gimple_assign_rhs2 (v_2_stmt))
+      || v_in != gimple_assign_rhs2 (v_2_stmt)
+      || !types_compatible_p (TREE_TYPE (v_in),
+			      TREE_TYPE (gimple_assign_lhs (stmt))))
     return false;
 
   unsigned HOST_WIDE_INT v_1_nelts, v_2_nelts;
@@ -6404,6 +6422,26 @@ narrow_vec_perm_simplify_seq (const vec_perm_simplify_seq &seq)
     }
 }
 
+/* Return true if the input vector of SEQ1 can be used by both input
+   permutes of SEQ2, which are in the same BB: it must be defined before
+   them and must not occur in an abnormal PHI.  */
+
+static bool
+vec_perm_simplify_seq_v_in_before_p (vec_perm_simplify_seq seq1,
+				     vec_perm_simplify_seq seq2)
+{
+  tree v_in = gimple_assign_rhs1 (seq1->v_1_stmt);
+  if (TREE_CODE (v_in) != SSA_NAME
+      || SSA_NAME_OCCURS_IN_ABNORMAL_PHI (v_in))
+    return false;
+
+  gimple *def = SSA_NAME_DEF_STMT (v_in);
+  return (gimple_bb (def) != gimple_bb (seq2->v_1_stmt)
+	  || gimple_code (def) == GIMPLE_PHI
+	  || (gimple_uid (def) < gimple_uid (seq2->v_1_stmt)
+	      && gimple_uid (def) < gimple_uid (seq2->v_2_stmt)));
+}
+
 /* Test if we can blend two simplifiable vec permute sequences.
    NEED_SWAP will be set, if sequences must be swapped for blending.  */
 
@@ -6442,28 +6480,15 @@ can_blend_vec_perm_simplify_seqs_p (vec_perm_simplify_seq seq1,
      Further, we will reuse seq2->stmt.  We need to ensure that
      seq1->v_x_stmt and seq1->v_y_stmt are before it.
 
-     Note, that we don't need to check the BBs here, because all
-     statements of both sequences have to be in the same BB.  */
+     All statements of both sequences are in the same BB; only v_in
+     can be defined elsewhere.  */
 
-  tree seq2_v_in = gimple_assign_rhs1 (seq2->v_1_stmt);
-  if (TREE_CODE (seq2_v_in) != SSA_NAME)
-    return false;
-
-  gassign *seq2_v_in_stmt = dyn_cast<gassign *> (SSA_NAME_DEF_STMT (seq2_v_in));
-  if (!seq2_v_in_stmt || gimple_bb (seq2_v_in_stmt) != bb
-      || (gimple_uid (seq2_v_in_stmt) > gimple_uid (seq1->v_1_stmt))
+  if (!vec_perm_simplify_seq_v_in_before_p (seq2, seq1)
       || (gimple_uid (seq1->v_x_stmt) > gimple_uid (seq2->stmt))
       || (gimple_uid (seq1->v_y_stmt) > gimple_uid (seq2->stmt)))
     {
-      tree seq1_v_in = gimple_assign_rhs1 (seq1->v_1_stmt);
-      if (TREE_CODE (seq1_v_in) != SSA_NAME)
-	return false;
-
-      gassign *seq1_v_in_stmt
-	= dyn_cast<gassign *> (SSA_NAME_DEF_STMT (seq1_v_in));
       /* Let's try to see if we succeed when swapping the sequences.  */
-      if (!seq1_v_in_stmt || gimple_bb (seq1_v_in_stmt)
-	  || (gimple_uid (seq1_v_in_stmt) > gimple_uid (seq2->v_1_stmt))
+      if (!vec_perm_simplify_seq_v_in_before_p (seq1, seq2)
 	  || (gimple_uid (seq2->v_x_stmt) > gimple_uid (seq1->stmt))
 	  || (gimple_uid (seq2->v_y_stmt) > gimple_uid (seq1->stmt)))
 	return false;

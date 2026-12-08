@@ -1140,7 +1140,7 @@ combine_instructions (rtx_insn *f, unsigned int nregs)
   combine_extras = 0;
   combine_successes = 0;
 
-  rtl_hooks = combine_rtl_hooks;
+  temporary_rtl_hooks hooks (combine_rtl_hooks);
 
   reg_stat.safe_grow_cleared (nregs, true);
 
@@ -1467,7 +1467,6 @@ retry:
   statistics_counter_event (cfun, "successes", combine_successes);
 
   nonzero_sign_valid = 0;
-  rtl_hooks = general_rtl_hooks;
 
   /* Make recognizer allow volatile MEMs again.  */
   init_recog ();
@@ -6955,16 +6954,15 @@ simplify_set (rtx x)
 	{
 	  rtx pat = PATTERN (other_insn);
 	  undobuf.other_insn = other_insn;
+	  SUBST (*cc_use, tmp);
 
-	  /* Substitute the constant into the CC user and simplify it.  Use
-	     subst, since the comparison may be the operand of a ZERO_EXTEND,
-	     which must not be given a CONST_INT.  Preserve n_occurrences,
-	     which the caller of the outer subst may be counting.  */
-	  int saved_n_occurrences = n_occurrences;
-	  rtx new_pat = subst (pat, *cc_use, tmp, false, false, false);
-	  n_occurrences = saved_n_occurrences;
-	  if (new_pat != pat)
-	    SUBST (PATTERN (other_insn), new_pat);
+	  /* Attempt to simplify CC user.  */
+	  if (GET_CODE (pat) == SET)
+	    {
+	      rtx new_rtx = simplify_rtx (SET_SRC (pat));
+	      if (new_rtx != NULL_RTX)
+		SUBST (SET_SRC (pat), new_rtx);
+	    }
 
 	  /* Convert X into a no-op move.  */
 	  SUBST (SET_DEST (x), pc_rtx);
