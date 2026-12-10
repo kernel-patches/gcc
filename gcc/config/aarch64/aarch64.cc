@@ -936,6 +936,8 @@ static const attribute_spec aarch64_gnu_attributes[] =
   { "Advanced SIMD type", 1, 1, false, true,  false, true,  NULL, NULL },
   { "SVE type",		  3, 3, false, true,  false, true,  NULL, NULL },
   { "SVE sizeless type",  0, 0, false, true,  false, true,  NULL, NULL },
+  { "cdecl",		  0, 0, false, false, false, false, NULL, NULL },
+  { "stdcall",		  0, 0, false, false, false, false, NULL, NULL },
 #if TARGET_DLLIMPORT_DECL_ATTRIBUTES
   { "dllimport", 0, 0, false, false, false, false, handle_dll_attribute, NULL },
   { "dllexport", 0, 0, false, false, false, false, handle_dll_attribute, NULL },
@@ -21024,6 +21026,13 @@ aarch64_override_options_internal (struct gcc_options *opts,
     SET_OPTION_IF_UNSET (opts, opts_set,
 			 aarch64_autovec_preference,
 			 opts->x_autovec_preference);
+
+  /* Try vectorizing basic blocks using partial vectors before falling back
+     to splitting SLP groups, if we have SVE.  */
+  SET_OPTION_IF_UNSET (opts, opts_set, param_vect_bb_prefer_partial_vectors,
+		       ((isa_flags & AARCH64_FL_SVE)
+			&& (opts->x_aarch64_autovec_preference
+			    != AARCH64_AUTOVEC_ASIMD_ONLY)));
 
   aarch64_override_options_after_change_1 (opts);
 }

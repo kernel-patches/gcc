@@ -60,7 +60,7 @@ void init_tile_config (__tilecfg *dst, __bsr* bsr)
   for (i = 0; i < 128; i++)
     bsr->buf[i] = 0xff;
   _tile_ace_loadconfig (dst);
-  _bsr0_init ();
+  _bsr_init ();
 }
 
 #define CHECK_TILE_REGISTER(regnum, dst_ref)	\
@@ -70,7 +70,7 @@ void init_tile_config (__tilecfg *dst, __bsr* bsr)
     {						\
       __m512i tmp;				\
       union512i_ub a;				\
-      tmp = _tile_extractrow (regnum, j);	\
+      tmp = _tile_ace_extractrow (regnum, j);	\
       a.x = tmp;				\
       for (int k = 0; k < 64; k++)		\
         if (a.a[k] != dst_ref.buf[j * 64 + k])	\

@@ -6501,6 +6501,14 @@ users:
   - WriteAfter
   account: jiwang
   inactive: true
+- sn: Wang
+  cn: Jue Wang
+  email:
+  - juewang@linux.alibaba.com
+  - wangjue@gcc.gnu.org
+  roles:
+  - WriteAfter
+  account: wangjue
 - sn: Waterman
   cn: Andrew Waterman
   email:
@@ -6798,6 +6806,16 @@ users:
   roles:
   - WriteAfter
   account: fxue
+- sn: Yan
+  cn: Sendao Yan
+  email:
+  - yansendao@126.com
+  - yansendao@gcc.gnu.org
+  roles:
+  - WriteAfter
+  account: yansendao
+  DCO:
+  - yansendao@126.com
 - sn: Yang
   cn: Canqun Yang
   email:
@@ -6994,6 +7012,15 @@ users:
   - Reviewer: riscv port
   - WriteAfter
   account: juzhe
+- sn: Zhuang
+  cn: Luke Zhuang
+  email:
+  - luke.zhuang@linux.alibaba.com
+  - lukezhuang@gcc.gnu.org
+  - lukezhuang498@gmail.com
+  roles:
+  - WriteAfter
+  account: lukezhuang
 - sn: Zhuykov
   cn: Roman Zhuykov
   email:

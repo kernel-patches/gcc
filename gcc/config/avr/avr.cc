@@ -3685,7 +3685,7 @@ avr_out_lpm_no_lpmx (rtx_insn *insn, rtx *xop, int *plen)
 	    {
 	      avr_asm_len ("%4lpm $ push %3 $ adiw %2,1", xop, plen, 3);
 	      avr_asm_len ("%4lpm $ mov %D0,%3", xop, plen, 2);
-	      avr_asm_len ("pop $C0", xop, plen, 1);
+	      avr_asm_len ("pop %C0", xop, plen, 1);
 	    }
 
 	  break; /* 4 */
@@ -3851,9 +3851,10 @@ avr_out_lpm (rtx_insn *insn, rtx *op, int *plen)
 		       "%4lpm %B0,%a2+", xop, plen, 2);
 
 	  if (REGNO (dest) == REG_Z - 2)
+	    // Save byte 2 in %5 before we smash Z.
 	    avr_asm_len ("%4lpm %5,%a2+" CR_TAB
-			 "%4lpm %C0,%a2" CR_TAB
-			 "mov %D0,%5", xop, plen, 3);
+			 "%4lpm %D0,%a2" CR_TAB
+			 "mov %C0,%5", xop, plen, 3);
 	  else
 	    {
 	      avr_asm_len ("%4lpm %C0,%a2+" CR_TAB

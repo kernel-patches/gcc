@@ -755,13 +755,18 @@ public:
 struct rgroup_controls {
   /* The largest nS for all rgroups that use these controls.
      For vect_partial_vectors_avx512 this is the constant nscalars_per_iter
-     for all members of the group.  */
+     for all members of the group, or 1 for BB SLP vectorization.
+     For BB SLP vectorization with vect_partial_vectors_while_ult, this is the
+     largest partial tail size of all the mask requirements that share this
+     rgroup.  For BB SLP vectorization with vect_partial_vectors_len, this is
+     the partial tail vector size used to index the rgroup.  */
   unsigned int max_nscalars_per_iter;
 
   /* For the largest nS recorded above, the loop controls divide each scalar
      into FACTOR equal-sized pieces.  This is useful if we need to split
      element-based accesses into byte-based accesses.
-     For vect_partial_vectors_avx512 this records nV instead.  */
+     For vect_partial_vectors_avx512 this records nV instead, or 1 for BB SLP
+     vectorization.  */
   unsigned int factor;
 
   /* This is a vector type with MAX_NSCALARS_PER_ITER * VF / nV elements.
@@ -792,6 +797,12 @@ struct vec_masks
 
   /* rgroup_controls used for the partial vector scheme.  */
   auto_vec<rgroup_controls> rgc_vec;
+
+  /* For BB SLP vectorization, the maximum number of subparts of all of the
+     vector types recorded in mask_set.  Used to scale the number of active
+     lanes in a partial tail vector to allow a compatible mask to be located in
+     rgc_vec.  */
+  poly_uint64 max_nunits = 0;
 };
 
 typedef auto_vec<rgroup_controls> vec_lens;
@@ -1485,10 +1496,13 @@ struct slp_root
 typedef class _bb_vec_info : public vec_info
 {
 public:
-  _bb_vec_info (vec<basic_block> bbs, vec_info_shared *);
+  _bb_vec_info (vec<basic_block> bbs, vec_info_shared *,
+		bool prefer_partial_vectors_p);
   ~_bb_vec_info ();
 
   vec<slp_root> roots;
+  const bool prefer_partial_vectors_p;
+  bool maybe_chose_partial_vector_p;
 } *bb_vec_info;
 
 #define BB_VINFO_BBS(B)              (B)->bbs
@@ -2396,17 +2410,26 @@ vect_get_num_vectors (poly_uint64 nunits, tree vectype)
 inline unsigned int
 vect_get_num_copies (vec_info *vinfo, slp_tree node)
 {
-  poly_uint64 vf;
+  tree vectype = SLP_TREE_VECTYPE (node);
+  unsigned int group_size = SLP_TREE_LANES (node);
 
   if (loop_vec_info loop_vinfo = dyn_cast <loop_vec_info> (vinfo))
-    vf = LOOP_VINFO_VECT_FACTOR (loop_vinfo);
+    {
+      poly_uint64 vf = LOOP_VINFO_VECT_FACTOR (loop_vinfo);
+      return vect_get_num_vectors (vf * group_size, vectype);
+    }
   else
-    vf = 1;
-
-  vf *= SLP_TREE_LANES (node);
-  tree vectype = SLP_TREE_VECTYPE (node);
-
-  return vect_get_num_vectors (vf, vectype);
+    {
+      /* The group size is not necessarily an integral multiple of the number
+	 of subparts in the vector type if doing BB SLP vectorization with
+	 predicated tails.  */
+      poly_uint64 nunits = TYPE_VECTOR_SUBPARTS (vectype);
+      unsigned int nvectors;
+      if (can_div_away_from_zero_p (poly_uint64 (group_size), nunits,
+				    &nvectors))
+	return nvectors;
+      gcc_unreachable ();
+    }
 }
 
 /* Return the vectorization factor that should be used for costing
@@ -2795,6 +2818,9 @@ extern bool vect_can_vectorize_without_simd_p (tree_code);
 extern bool vect_can_vectorize_without_simd_p (code_helper);
 extern int vect_get_known_peeling_cost (loop_vec_info, int);
 extern tree cse_and_gimplify_to_preheader (loop_vec_info, tree);
+extern bool vect_verify_full_masking (vec_info *);
+extern bool vect_verify_full_masking_avx512 (vec_info *);
+extern bool vect_verify_loop_lens (vec_info *);
 
 /* Nonlinear induction.  */
 extern tree vect_peel_nonlinear_iv_init (gimple_seq*, tree, tree,

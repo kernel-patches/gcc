@@ -577,7 +577,7 @@
 ;; to describe the permute that is also required, but even if that is done
 ;; the permute would have been created as a LOAD_LANES which means the values
 ;; in the registers are in the wrong order.
-(define_insn "aarch64_fcadd<rot><mode><vczle><vczbe>"
+(define_insn "@aarch64_fcadd<rot><mode><vczle><vczbe>"
   [(set (match_operand:VHSDF 0 "register_operand" "=w")
 	(unspec:VHSDF [(match_operand:VHSDF 1 "register_operand" "w")
 		       (match_operand:VHSDF 2 "register_operand" "w")]
@@ -595,7 +595,7 @@
   "TARGET_COMPLEX && !BYTES_BIG_ENDIAN"
 )
 
-(define_insn "aarch64_fcmla<rot><mode><vczle><vczbe>"
+(define_insn "@aarch64_fcmla<rot><mode><vczle><vczbe>"
   [(set (match_operand:VHSDF 0 "register_operand" "=w")
 	(plus:VHSDF (unspec:VHSDF [(match_operand:VHSDF 2 "register_operand" "w")
 				   (match_operand:VHSDF 3 "register_operand" "w")]
@@ -607,7 +607,7 @@
 )
 
 
-(define_insn "aarch64_fcmla_lane<rot><mode><vczle><vczbe>"
+(define_insn "@aarch64_fcmla_lane<rot><mode><vczle><vczbe>"
   [(set (match_operand:VHSDF 0 "register_operand" "=w")
 	(plus:VHSDF (unspec:VHSDF [(match_operand:VHSDF 2 "register_operand" "w")
 				   (match_operand:VHSDF 3 "register_operand" "w")
@@ -622,19 +622,7 @@
   [(set_attr "type" "neon_fcmla")]
 )
 
-(define_insn "aarch64_fcmla_laneq<rot>v4hf<vczle><vczbe>"
-  [(set (match_operand:V4HF 0 "register_operand" "=w")
-	(plus:V4HF (unspec:V4HF [(match_operand:V4HF 2 "register_operand" "w")
-				 (match_operand:V8HF 3 "register_operand" "w")
-				 (match_operand:SI 4 "const_int_operand" "n")]
-				 FCMLA)
-		   (match_operand:V4HF 1 "register_operand" "0")))]
-  "TARGET_COMPLEX"
-  "fcmla\t%0.4h, %2.4h, %3.h[%[ENDIAN_LANE4:4]], #<rot>"
-  [(set_attr "type" "neon_fcmla")]
-)
-
-(define_insn "aarch64_fcmlaq_lane<rot><mode>"
+(define_insn "@aarch64_fcmlaq_lane<rot><mode>"
   [(set (match_operand:VQ_HSF 0 "register_operand" "=w")
 	(plus:VQ_HSF (unspec:VQ_HSF [(match_operand:VQ_HSF 2 "register_operand" "w")
 				     (match_operand:<VHALF> 3 "register_operand" "w")
@@ -906,7 +894,7 @@
   DONE;
 })
 
-(define_insn "aarch64_ursqrte<mode>"
+(define_insn "@aarch64_ursqrte<mode>"
 [(set (match_operand:VDQ_SI 0 "register_operand" "=w")
       (unspec:VDQ_SI [(match_operand:VDQ_SI 1 "register_operand" "w")]
 		   UNSPEC_RSQRTE))]
@@ -2296,7 +2284,7 @@
   [(set_attr "type" "neon_mla_<Vetype>_long")]
 )
 
-(define_expand "aarch64_<su>mlal_hi_n<mode>"
+(define_expand "@aarch64_<su>mlal_hi_n<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:<VWIDE> 1 "register_operand")
    (ANY_EXTEND:<VWIDE>(match_operand:VQ_HSI 2 "register_operand"))
@@ -2373,7 +2361,7 @@
   [(set_attr "type" "neon_mla_<Vetype>_long")]
 )
 
-(define_expand "aarch64_<su>mlsl_hi_n<mode>"
+(define_expand "@aarch64_<su>mlsl_hi_n<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:<VWIDE> 1 "register_operand")
    (ANY_EXTEND:<VWIDE>(match_operand:VQ_HSI 2 "register_operand"))
@@ -2401,7 +2389,7 @@
   [(set_attr "type" "neon_mla_<Vetype>_long")]
 )
 
-(define_insn "aarch64_<su>mlal_n<mode>"
+(define_insn "@aarch64_<su>mlal_n<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(plus:<VWIDE>
 	  (mult:<VWIDE>
@@ -2430,7 +2418,7 @@
   [(set_attr "type" "neon_mla_<Vetype>_long")]
 )
 
-(define_insn "aarch64_<su>mlsl_n<mode>"
+(define_insn "@aarch64_<su>mlsl_n<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(minus:<VWIDE>
 	  (match_operand:<VWIDE> 1 "register_operand" "0")
@@ -2512,7 +2500,7 @@
 )
 
 ;; vmull_lane_s16 intrinsics
-(define_insn "aarch64_vec_<su>mult_lane<Qlane>"
+(define_insn "@aarch64_vec_<su>mult_lane<Qlane>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(mult:<VWIDE>
 	  (ANY_EXTEND:<VWIDE>
@@ -2544,7 +2532,7 @@
   [(set_attr "type" "neon_mul_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_<su>mull_hi_lane<mode>"
+(define_expand "@aarch64_<su>mull_hi_lane<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (ANY_EXTEND:<VWIDE>(match_operand:VQ_HSI 1 "register_operand"))
    (match_operand:<VCOND> 2 "register_operand")
@@ -2575,7 +2563,7 @@
   [(set_attr "type" "neon_mul_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_<su>mull_hi_laneq<mode>"
+(define_expand "@aarch64_<su>mull_hi_laneq<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (ANY_EXTEND:<VWIDE>(match_operand:VQ_HSI 1 "register_operand"))
    (match_operand:<VCONQ> 2 "register_operand")
@@ -2589,7 +2577,7 @@
 }
 )
 
-(define_insn "aarch64_<su>mull_n<mode>"
+(define_insn "@aarch64_<su>mull_n<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(mult:<VWIDE>
 	  (ANY_EXTEND:<VWIDE>
@@ -2617,7 +2605,7 @@
   [(set_attr "type" "neon_mul_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_<su>mull_hi_n<mode>"
+(define_expand "@aarch64_<su>mull_hi_n<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (ANY_EXTEND:<VWIDE> (match_operand:VQ_HSI 1 "register_operand"))
    (match_operand:<VEL> 2 "register_operand")]
@@ -2631,7 +2619,7 @@
 )
 
 ;; vmlal_lane_s16 intrinsics
-(define_insn "aarch64_vec_<su>mlal_lane<Qlane>"
+(define_insn "@aarch64_vec_<su>mlal_lane<Qlane>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(plus:<VWIDE>
 	  (mult:<VWIDE>
@@ -2667,7 +2655,7 @@
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_<su>mlal_hi_lane<mode>"
+(define_expand "@aarch64_<su>mlal_hi_lane<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:<VWIDE> 1 "register_operand")
    (ANY_EXTEND:<VWIDE>(match_operand:VQ_HSI 2 "register_operand"))
@@ -2701,7 +2689,7 @@
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_<su>mlal_hi_laneq<mode>"
+(define_expand "@aarch64_<su>mlal_hi_laneq<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:<VWIDE> 1 "register_operand")
    (ANY_EXTEND:<VWIDE>(match_operand:VQ_HSI 2 "register_operand"))
@@ -2716,7 +2704,7 @@
 }
 )
 
-(define_insn "aarch64_vec_<su>mlsl_lane<Qlane>"
+(define_insn "@aarch64_vec_<su>mlsl_lane<Qlane>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
    (minus:<VWIDE>
      (match_operand:<VWIDE> 1 "register_operand" "0")
@@ -2753,7 +2741,7 @@
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_<su>mlsl_hi_lane<mode>"
+(define_expand "@aarch64_<su>mlsl_hi_lane<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:<VWIDE> 1 "register_operand")
    (ANY_EXTEND:<VWIDE>(match_operand:VQ_HSI 2 "register_operand"))
@@ -2788,7 +2776,7 @@
   [(set_attr "type" "neon_mla_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_<su>mlsl_hi_laneq<mode>"
+(define_expand "@aarch64_<su>mlsl_hi_laneq<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:<VWIDE> 1 "register_operand")
    (ANY_EXTEND:<VWIDE>(match_operand:VQ_HSI 2 "register_operand"))
@@ -6061,7 +6049,7 @@
 
 ;; sq<r>dmulh.
 
-(define_insn "aarch64_sq<r>dmulh<mode><vczle><vczbe>"
+(define_insn "@aarch64_sq<r>dmulh<mode><vczle><vczbe>"
   [(set (match_operand:VSDQ_HSI 0 "register_operand" "=w")
 	(unspec:VSDQ_HSI
 	  [(match_operand:VSDQ_HSI 1 "register_operand" "w")
@@ -6072,7 +6060,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype><q>")]
 )
 
-(define_insn "aarch64_sq<r>dmulh_n<mode><vczle><vczbe>"
+(define_insn "@aarch64_sq<r>dmulh_n<mode><vczle><vczbe>"
   [(set (match_operand:VDQHS 0 "register_operand" "=w")
 	(unspec:VDQHS
 	  [(match_operand:VDQHS 1 "register_operand" "w")
@@ -6086,7 +6074,7 @@
 
 ;; sq<r>dmulh_lane
 
-(define_insn "aarch64_sq<r>dmulh_lane<mode><vczle><vczbe>"
+(define_insn "@aarch64_sq<r>dmulh_lane<mode><vczle><vczbe>"
   [(set (match_operand:VDQHS 0 "register_operand" "=w")
         (unspec:VDQHS
 	  [(match_operand:VDQHS 1 "register_operand" "w")
@@ -6099,7 +6087,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar<q>")]
 )
 
-(define_insn "aarch64_sq<r>dmulh_laneq<mode><vczle><vczbe>"
+(define_insn "@aarch64_sq<r>dmulh_laneq<mode><vczle><vczbe>"
   [(set (match_operand:VDQHS 0 "register_operand" "=w")
         (unspec:VDQHS
 	  [(match_operand:VDQHS 1 "register_operand" "w")
@@ -6112,7 +6100,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar<q>")]
 )
 
-(define_insn "aarch64_sq<r>dmulh_lane<mode>"
+(define_insn "@aarch64_sq<r>dmulh_lane<mode>"
   [(set (match_operand:SD_HSI 0 "register_operand" "=w")
         (unspec:SD_HSI
 	  [(match_operand:SD_HSI 1 "register_operand" "w")
@@ -6125,7 +6113,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar<q>")]
 )
 
-(define_insn "aarch64_sq<r>dmulh_laneq<mode>"
+(define_insn "@aarch64_sq<r>dmulh_laneq<mode>"
   [(set (match_operand:SD_HSI 0 "register_operand" "=w")
         (unspec:SD_HSI
 	  [(match_operand:SD_HSI 1 "register_operand" "w")
@@ -6140,7 +6128,7 @@
 
 ;; sqrdml[as]h.
 
-(define_insn "aarch64_sqrdml<SQRDMLH_AS:rdma_as>h<mode><vczle><vczbe>"
+(define_insn "@aarch64_sqrdml<SQRDMLH_AS:rdma_as>h<mode><vczle><vczbe>"
   [(set (match_operand:VSDQ_HSI 0 "register_operand" "=w")
 	(unspec:VSDQ_HSI
 	  [(match_operand:VSDQ_HSI 1 "register_operand" "0")
@@ -6154,7 +6142,7 @@
 
 ;; sqrdml[as]h_lane.
 
-(define_insn "aarch64_sqrdml<SQRDMLH_AS:rdma_as>h_lane<mode><vczle><vczbe>"
+(define_insn "@aarch64_sqrdml<SQRDMLH_AS:rdma_as>h_lane<mode><vczle><vczbe>"
   [(set (match_operand:VDQHS 0 "register_operand" "=w")
 	(unspec:VDQHS
 	  [(match_operand:VDQHS 1 "register_operand" "0")
@@ -6168,7 +6156,7 @@
    [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqrdml<SQRDMLH_AS:rdma_as>h_lane<mode><vczle><vczbe>"
+(define_insn "@aarch64_sqrdml<SQRDMLH_AS:rdma_as>h_lane<mode><vczle><vczbe>"
   [(set (match_operand:SD_HSI 0 "register_operand" "=w")
 	(unspec:SD_HSI
 	  [(match_operand:SD_HSI 1 "register_operand" "0")
@@ -6184,7 +6172,7 @@
 
 ;; sqrdml[as]h_laneq.
 
-(define_insn "aarch64_sqrdml<SQRDMLH_AS:rdma_as>h_laneq<mode><vczle><vczbe>"
+(define_insn "@aarch64_sqrdml<SQRDMLH_AS:rdma_as>h_laneq<mode><vczle><vczbe>"
   [(set (match_operand:VDQHS 0 "register_operand" "=w")
 	(unspec:VDQHS
 	  [(match_operand:VDQHS 1 "register_operand" "0")
@@ -6198,7 +6186,7 @@
    [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqrdml<SQRDMLH_AS:rdma_as>h_laneq<mode><vczle><vczbe>"
+(define_insn "@aarch64_sqrdml<SQRDMLH_AS:rdma_as>h_laneq<mode><vczle><vczbe>"
   [(set (match_operand:SD_HSI 0 "register_operand" "=w")
 	(unspec:SD_HSI
 	  [(match_operand:SD_HSI 1 "register_operand" "0")
@@ -6214,7 +6202,7 @@
 
 ;; vqdml[sa]l
 
-(define_insn "aarch64_sqdmlal<mode>"
+(define_insn "@aarch64_sqdmlal<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_plus:<VWIDE>
 	  (ss_ashift:<VWIDE>
@@ -6230,7 +6218,7 @@
   [(set_attr "type" "neon_sat_mla_<Vetype>_long")]
 )
 
-(define_insn "aarch64_sqdmlsl<mode>"
+(define_insn "@aarch64_sqdmlsl<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_minus:<VWIDE>
 	  (match_operand:<VWIDE> 1 "register_operand" "0")
@@ -6248,7 +6236,7 @@
 
 ;; vqdml[sa]l_lane
 
-(define_insn "aarch64_sqdmlal_lane<mode>"
+(define_insn "@aarch64_sqdmlal_lane<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_plus:<VWIDE>
 	  (ss_ashift:<VWIDE>
@@ -6268,7 +6256,7 @@
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqdmlsl_lane<mode>"
+(define_insn "@aarch64_sqdmlsl_lane<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_minus:<VWIDE>
 	  (match_operand:<VWIDE> 1 "register_operand" "0")
@@ -6289,7 +6277,7 @@
 )
 
 
-(define_insn "aarch64_sqdmlsl_laneq<mode>"
+(define_insn "@aarch64_sqdmlsl_laneq<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_minus:<VWIDE>
 	  (match_operand:<VWIDE> 1 "register_operand" "0")
@@ -6309,7 +6297,7 @@
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqdmlal_laneq<mode>"
+(define_insn "@aarch64_sqdmlal_laneq<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_plus:<VWIDE>
 	  (ss_ashift:<VWIDE>
@@ -6330,7 +6318,7 @@
 )
 
 
-(define_insn "aarch64_sqdmlal_lane<mode>"
+(define_insn "@aarch64_sqdmlal_lane<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_plus:<VWIDE>
 	  (ss_ashift:<VWIDE>
@@ -6349,7 +6337,7 @@
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqdmlsl_lane<mode>"
+(define_insn "@aarch64_sqdmlsl_lane<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_minus:<VWIDE>
 	  (match_operand:<VWIDE> 1 "register_operand" "0")
@@ -6369,7 +6357,7 @@
 )
 
 
-(define_insn "aarch64_sqdmlal_laneq<mode>"
+(define_insn "@aarch64_sqdmlal_laneq<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_plus:<VWIDE>
 	  (ss_ashift:<VWIDE>
@@ -6388,7 +6376,7 @@
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqdmlsl_laneq<mode>"
+(define_insn "@aarch64_sqdmlsl_laneq<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_minus:<VWIDE>
 	  (match_operand:<VWIDE> 1 "register_operand" "0")
@@ -6409,7 +6397,7 @@
 
 ;; vqdml[sa]l_n
 
-(define_insn "aarch64_sqdmlsl_n<mode>"
+(define_insn "@aarch64_sqdmlsl_n<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_minus:<VWIDE>
 	  (match_operand:<VWIDE> 1 "register_operand" "0")
@@ -6426,7 +6414,7 @@
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqdmlal_n<mode>"
+(define_insn "@aarch64_sqdmlal_n<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_plus:<VWIDE>
 	  (ss_ashift:<VWIDE>
@@ -6486,7 +6474,7 @@
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_sqdml<SBINQOPS:as>l2<mode>"
+(define_expand "@aarch64_sqdml<SBINQOPS:as>l2<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (SBINQOPS:<VWIDE>
      (match_operand:<VWIDE> 1 "register_operand")
@@ -6592,7 +6580,7 @@
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_sqdml<SBINQOPS:as>l2_lane<mode>"
+(define_expand "@aarch64_sqdml<SBINQOPS:as>l2_lane<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (SBINQOPS:<VWIDE>
      (match_operand:<VWIDE> 1 "register_operand")
@@ -6609,7 +6597,7 @@
   DONE;
 })
 
-(define_expand "aarch64_sqdml<SBINQOPS:as>l2_laneq<mode>"
+(define_expand "@aarch64_sqdml<SBINQOPS:as>l2_laneq<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (SBINQOPS:<VWIDE>
      (match_operand:<VWIDE> 1 "register_operand")
@@ -6664,7 +6652,7 @@
   [(set_attr "type" "neon_sat_mla_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_sqdml<SBINQOPS:as>l2_n<mode>"
+(define_expand "@aarch64_sqdml<SBINQOPS:as>l2_n<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (SBINQOPS:<VWIDE>
      (match_operand:<VWIDE> 1 "register_operand")
@@ -6682,7 +6670,7 @@
 
 ;; vqdmull
 
-(define_insn "aarch64_sqdmull<mode>"
+(define_insn "@aarch64_sqdmull<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_ashift:<VWIDE>
 	     (mult:<VWIDE>
@@ -6698,7 +6686,7 @@
 
 ;; vqdmull_lane
 
-(define_insn "aarch64_sqdmull_lane<mode>"
+(define_insn "@aarch64_sqdmull_lane<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(ss_ashift:<VWIDE>
 	     (mult:<VWIDE>
@@ -6716,7 +6704,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqdmull_laneq<mode>"
+(define_insn "@aarch64_sqdmull_laneq<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(ss_ashift:<VWIDE>
 	     (mult:<VWIDE>
@@ -6734,7 +6722,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqdmull_lane<mode>"
+(define_insn "@aarch64_sqdmull_lane<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_ashift:<VWIDE>
 	     (mult:<VWIDE>
@@ -6751,7 +6739,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
-(define_insn "aarch64_sqdmull_laneq<mode>"
+(define_insn "@aarch64_sqdmull_laneq<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
         (ss_ashift:<VWIDE>
 	     (mult:<VWIDE>
@@ -6770,7 +6758,7 @@
 
 ;; vqdmull_n
 
-(define_insn "aarch64_sqdmull_n<mode>"
+(define_insn "@aarch64_sqdmull_n<mode>"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(ss_ashift:<VWIDE>
 	     (mult:<VWIDE>
@@ -6807,7 +6795,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_sqdmull2<mode>"
+(define_expand "@aarch64_sqdmull2<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:VQ_HSI 1 "register_operand")
    (match_operand:VQ_HSI 2 "register_operand")]
@@ -6861,7 +6849,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_sqdmull2_lane<mode>"
+(define_expand "@aarch64_sqdmull2_lane<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:VQ_HSI 1 "register_operand")
    (match_operand:<VCOND> 2 "register_operand")
@@ -6875,7 +6863,7 @@
   DONE;
 })
 
-(define_expand "aarch64_sqdmull2_laneq<mode>"
+(define_expand "@aarch64_sqdmull2_laneq<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:VQ_HSI 1 "register_operand")
    (match_operand:<VCONQ> 2 "register_operand")
@@ -6909,7 +6897,7 @@
   [(set_attr "type" "neon_sat_mul_<Vetype>_scalar_long")]
 )
 
-(define_expand "aarch64_sqdmull2_n<mode>"
+(define_expand "@aarch64_sqdmull2_n<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (match_operand:VQ_HSI 1 "register_operand")
    (match_operand:<VEL> 2 "register_operand")]
@@ -8789,7 +8777,7 @@
   [(set_attr "type" "neon_fp_recpe_<stype><q>")]
 )
 
-(define_insn "aarch64_frecpx<mode>"
+(define_insn "@aarch64_frecpx<mode>"
   [(set (match_operand:GPF_F16 0 "register_operand" "=w")
 	(unspec:GPF_F16 [(match_operand:GPF_F16 1 "register_operand" "w")]
 	 UNSPEC_FRECPX))]
@@ -8809,7 +8797,7 @@
   [(set_attr "type" "neon_fp_recps_<stype><q>")]
 )
 
-(define_insn "aarch64_urecpe<mode>"
+(define_insn "@aarch64_urecpe<mode>"
   [(set (match_operand:VDQ_SI 0 "register_operand" "=w")
         (unspec:VDQ_SI [(match_operand:VDQ_SI 1 "register_operand" "w")]
                 UNSPEC_URECPE))]
