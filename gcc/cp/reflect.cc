@@ -3923,6 +3923,7 @@ eval_template_arguments_of (location_t loc, const constexpr_ctx *ctx, tree r,
 
   vec<constructor_elt, va_gc> *elts = nullptr;
   tree args = NULL_TREE;
+  r = MAYBE_BASELINK_FUNCTIONS (r);
   if (TYPE_P (r) && typedef_variant_p (r))
     {
       if (tree tinfo = TYPE_ALIAS_TEMPLATE_INFO (r))
@@ -6656,7 +6657,7 @@ eval_reflect_constant_string (location_t loc, const constexpr_ctx *ctx,
   tree decl = get_template_parm_object (str,
 					mangle_template_parm_object (str));
   DECL_MERGEABLE (decl) = 1;
-  return get_reflection_raw (loc, decl);
+  return get_reflection_raw (loc, decl, REFLECT_OBJECT);
 }
 
 /* Implement std::meta::reflect_constant_array.
@@ -6685,7 +6686,7 @@ eval_reflect_constant_array (location_t loc, const constexpr_ctx *ctx,
   tree decl = get_template_parm_object (str,
 					mangle_template_parm_object (str));
   DECL_MERGEABLE (decl) = 1;
-  return get_reflection_raw (loc, decl);
+  return get_reflection_raw (loc, decl, REFLECT_OBJECT);
 }
 
 /* Return CURRENT-SCOPE(P).  */

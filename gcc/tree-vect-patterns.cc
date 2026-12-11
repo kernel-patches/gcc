@@ -3524,6 +3524,13 @@ vect_recog_mulhs_pattern (vec_info *vinfo,
       (target_precision, TYPE_UNSIGNED (new_type));
 
   unsigned mult_precision = TYPE_PRECISION (new_type);
+
+  /* The internal functions return the high half of the full product of
+     two MULT_PRECISION-bit values.  That is the shifted result only if
+     the product is computed in a type of exactly twice that width.  */
+  if (TYPE_PRECISION (lhs_type) != 2 * mult_precision)
+    return NULL;
+
   internal_fn ifn;
   /* Check that the scaling factor is expected.  Instead of
      target_precision, we should use the one that we actually
@@ -6522,6 +6529,14 @@ vect_recog_mask_conversion_pattern (vec_info *vinfo,
       internal_fn ifn = gimple_call_internal_fn (last_stmt);
       int mask_argno = internal_fn_mask_index (ifn);
       if (mask_argno < 0)
+	return NULL;
+
+      /* These calls reduce a vector mask to one scalar value.  The mask
+	 cannot be converted using the scalar result's vector type.  */
+      if (ifn == IFN_COND_COUNT_ACTIVE
+	  || ifn == IFN_COND_LEN_COUNT_ACTIVE
+	  || ifn == IFN_COND_INDEX_FIRST_ACTIVE
+	  || ifn == IFN_COND_LEN_INDEX_FIRST_ACTIVE)
 	return NULL;
 
       bool store_p = internal_store_fn_p (ifn);

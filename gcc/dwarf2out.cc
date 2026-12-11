@@ -14231,6 +14231,7 @@ modified_type_die (tree type, cv_qualifier cv_quals, tree type_attrs, bool rever
 		if (d)
 		  {
 		    mod_type_die = d;
+		    first_quals |= dwarf_qual_info[i].q;
 		    continue;
 		  }
 	      }
@@ -25907,7 +25908,7 @@ gen_compile_unit_die (const char *filename)
 	    {
 	      language = DW_LANG_C_plus_plus_14;
 	      lname = DW_LNAME_C_plus_plus;
-	      lversion = 202603;
+	      lversion = 202611;
 	    }
 	  else if (strcmp (language_string, "GNU C++29") == 0)
 	    {
@@ -28685,6 +28686,11 @@ static unsigned int first_loclabel_num_not_at_text_label;
 static rtx_insn *
 dwarf2out_next_real_insn (rtx_insn *loc_note)
 {
+  /* A call with filled delay slots is processed after the delay slots,
+     so start after the last insn of its SEQUENCE.  */
+  if (final_sequence && loc_note == final_sequence->insn (0))
+    loc_note = final_sequence->insn (final_sequence->len () - 1);
+
   rtx_insn *next_real = NEXT_INSN (loc_note);
 
   while (next_real)
