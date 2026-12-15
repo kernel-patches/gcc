@@ -695,18 +695,38 @@ vect_widened_op_tree (vec_info *vinfo, stmt_vec_info stmt_info, tree_code code,
 		 not treating this as a leaf operand.  */
 	      max_nops += 1;
 
-	      /* Recursively process the definition of the operand.  */
+	      /* Recursively process the definition of the operand.  Use a
+		 fresh inner_type initialized to NULL_TREE so the recursive
+		 call cannot clobber the common_type already established by
+		 an earlier outer operand.  Merge the result afterward using
+		 the same joust logic as for leaf operands.  */
 	      stmt_vec_info def_stmt_info
 		= vect_get_internal_def (vinfo, this_unprom->op);
 
+	      tree inner_type = NULL_TREE;
 	      nops = vect_widened_op_tree (vinfo, def_stmt_info, code,
 					   widened_code, shift_p, max_nops,
-					   this_unprom, common_type,
+					   this_unprom, &inner_type,
 					   subtype);
 	      if (nops == 0)
 		return 0;
 
 	      max_nops -= nops;
+
+	      if (i == 0)
+		*common_type = inner_type;
+	      else if (!vect_joust_widened_type (type, inner_type, common_type))
+		{
+		  if (subtype)
+		    {
+		      if (TYPE_PRECISION (inner_type)
+			  > TYPE_PRECISION (*common_type))
+			*common_type = inner_type;
+		      *subtype = optab_vector_mixed_sign;
+		    }
+		  else
+		    return 0;
+		}
 	    }
 	  else
 	    {
@@ -3655,7 +3675,7 @@ vect_recog_average_pattern (vec_info *vinfo,
      replacing 2N RSHIFT_EXPRs and N VEC_PACK_*s with N IFN_AVG_*s.  */
   internal_fn ifn = IFN_AVG_FLOOR;
   vect_unpromoted_value unprom[3];
-  tree new_type;
+  tree new_type = NULL_TREE;
   unsigned int nops = vect_widened_op_tree (vinfo, plus_stmt_info, PLUS_EXPR,
 					    IFN_VEC_WIDEN_PLUS, false, 3,
 					    unprom, &new_type);
@@ -3712,13 +3732,6 @@ vect_recog_average_pattern (vec_info *vinfo,
   if (TYPE_PRECISION (new_type) < target_precision)
     new_type = build_nonstandard_integer_type (target_precision,
 					       TYPE_UNSIGNED (new_type));
-
-  /* vect_narrow_unprom_to_range may narrow unprom[i].type without updating
-     unprom[i].op; ensure new_type is wide enough for the actual operands
-     to avoid truncation in vect_convert_inputs.  */
-  for (unsigned i = 0; i < 2; i++)
-    if (!vect_joust_widened_type (type, TREE_TYPE (unprom[i].op), &new_type))
-      return NULL;
 
   /* Check for target support.  */
   tree new_vectype = get_vectype_for_scalar_type (vinfo, new_type);

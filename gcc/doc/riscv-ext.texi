@@ -511,7 +511,7 @@
 @tab Minimal half-precision floating-point in integer registers extension
 
 @item @samp{zvabd}
-@tab 0.7
+@tab 0.9
 @tab Vector absolute difference extension.
 
 @item @samp{sdext}
@@ -857,5 +857,9 @@
 @item @samp{xxtvarith}
 @tab 1.0
 @tab XuanTie vector arith turbo extension
+
+@item @samp{xxtvcoder}
+@tab 1.0
+@tab XuanTie vector coder turbo extension
 
 @end multitable

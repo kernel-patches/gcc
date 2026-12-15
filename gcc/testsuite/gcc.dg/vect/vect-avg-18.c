@@ -3,10 +3,12 @@
 /* { dg-require-effective-target vect_int } */
 
 /* Test that vect_recog_average_pattern does not truncate a wider operand
-   to a narrower new_type when vect_narrow_unprom_to_range has narrowed
-   unprom[i].type based on the COND_EXPR false-branch range, while the
-   actual unprom[i].op (the COND_EXPR result) can hold values wider than
-   that narrowed type.  */
+   to a narrower new_type when vect_widened_op_tree processes a 3-operand
+   sum recursively. The outer call sets *common_type from the first operand
+   (unsigned short) then recurses for the second sub-expression. The fix
+   ensures the recursive call jousts against the already-established
+   common_type rather than unconditionally overwriting it with the narrower
+   type of the first leaf in the sub-expression (unsigned char).  */
 
 #include "tree-vect.h"
 
