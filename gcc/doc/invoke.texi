@@ -1555,7 +1555,7 @@ See RS/6000 and PowerPC Options.
 -mavxvnni  -mamx-fp8  -mavx512fp16  -mavxifma  -mavxvnniint8
 -mavxneconvert  -mcmpccxadd  -mamx-fp16  -mprefetchi  -mraoint
 -mamx-complex  -mavxvnniint16  -msm3  -msha512  -msm4  -mapxf
--musermsr  -mavx10.1  -mavx10.2  -mamx-avx512  -mmovrs  -mamx-movrs 
+-musermsr  -mavx10.1  -mavx10.2  -mamx-avx512  -mmovrs  -mamx-movrs
 -mavx512bmm  -mavx10v2aux  -macev1  -mavx10v1aux
 -mcldemote  -mms-bitfields  -mno-align-stringops  -minline-all-stringops
 -minline-stringops-dynamically  -mstringop-strategy=@var{alg}
@@ -3402,7 +3402,7 @@ the checking and the remainder of the function body.
 @opindex fno-contract-disable-optimized-checks
 @item -fcontract-disable-optimized-checks
 When @code{pre} and @code{post} condition checks are outlined (using
-@option{-fcontract-checks-outlined}), this option disables the optimisation 
+@option{-fcontract-checks-outlined}), this option disables the optimisation
 steps for those functions which can avoid unwanted elision of checking steps.
 
 @opindex fcontracts-client-check
@@ -21826,7 +21826,8 @@ performance of the code.  Permissible values for this option are:
 @samp{cortex-a720}, @samp{cortex-a720ae}, @samp{ampere1}, @samp{ampere1a},
 @samp{ampere1b}, @samp{ampere1c}, @samp{cobalt-100}, @samp{apple-m1},
 @samp{apple-m2}, @samp{apple-m3}, @samp{apple-m4}, @samp{apple-m5}, @samp{apple-m6},
-@samp{c1-nano}, @samp{c1-pro}, @samp{c1-premium} @samp{c1-ultra} and @samp{native}.
+@samp{c1-nano}, @samp{c1-pro}, @samp{c1-premium}, @samp{c1-ultra},
+@samp{c2-pro}, @samp{c2-ultra} and @samp{native}.
 
 The values @samp{cortex-a57.cortex-a53}, @samp{cortex-a72.cortex-a53},
 @samp{cortex-a73.cortex-a35}, @samp{cortex-a73.cortex-a53},
@@ -22576,6 +22577,23 @@ Compile for RDNA3 gfx1154 devices (GFX11 series). (Experimental)
 Compile generic code for GFX11 devices, executable on gfx1100, gfx1101,
 gfx1102, gfx1103, gfx1150, gfx1151, gfx1152, gfx1153, gfx1154.
 @end table
+
+@opindex mfixed-waves-per-cu
+@item -mfixed-waves-per-cu=@var{n}
+Limit the register resources used by all functions, both kernel entry
+functions and the functions they call, to one fixed budget chosen so that at
+least @var{n} wavefronts can run at once on each compute unit.  Unlike
+@option{-mmin-waves-per-cu}, this lets functions called from a kernel use more
+registers than the small set they are normally restricted to, but in return
+every kernel reserves the whole budget, whether it needs it or not, because it
+cannot know what the functions it calls will use.  All the code that runs in a
+kernel compiled with this option must be compiled with the same @var{n}, except
+that functions compiled without the option, such as library functions, may
+still be called.  A kernel compiled without the option must not call
+functions compiled with it.  This option cannot be used with
+@option{-mmin-waves-per-cu}.  @var{n} must be between 4 and 40; values above
+the maximum for the selected device are reduced to that maximum, with a
+warning.  With @var{n} of 4, all the registers are available to every function.
 
 @opindex mgang-private-size
 @item -mgang-private-size=@var{bytes}
@@ -31881,9 +31899,10 @@ count does not exceed a tune-specific threshold are unrolled, and the
 unroll factor is capped by a tune-specific parameter.  This gives better
 utilization of the instruction decoding pipeline without enlarging bigger
 loops.  You can disable it with @option{-mno-unroll-only-small-loops}; it
-is also turned off when @option{-funroll-loops} or
-@option{-funroll-all-loops} is explicitly enabled, so that an explicit
-unrolling request applies to loops of any size.
+is also not applied when @option{-funroll-loops} or
+@option{-funroll-all-loops} is explicitly enabled, or, per loop, when
+@option{-fprofile-use} provides profile feedback, so that an unrolling
+request applies to loops of any size.
 
 @opindex mrvv-vector-bits
 @item -mrvv-vector-bits=@var{value}
@@ -32419,11 +32438,10 @@ code that is slower and larger but which uses extremely little TOC space.
 You may wish to use this option only on files that contain less
 frequently-executed code.  @option{-mminimal-toc} implies
 @option{-mcmodel=small}; it is not supported together with
-@option{-mcmodel=medium} or @option{-mcmodel=large}.  On little-endian
-PowerPC 64-bit Linux, the medium code model is the default and already
-supports a much larger TOC.  On AIX, where the larger code models are
-not available, @option{-mminimal-toc} remains useful for reducing TOC
-usage.
+@option{-mcmodel=medium} or @option{-mcmodel=large}.  On 64-bit Linux,
+the medium code model is the default and already supports a much larger TOC.
+On AIX, where the larger code models are not available, @option{-mminimal-toc}
+remains useful for reducing TOC usage.
 
 @opindex maix64
 @opindex maix32
@@ -37897,8 +37915,9 @@ Controls conservative small loop unrolling.  It is enabled by default with
 @option{-O2}, and unrolls loops with less than 4 instructions by 1 time.
 This gives better utilization of the instruction decoding pipeline on modern
 processors.  You can disable this with @option{-mno-unroll-only-small-loops},
-and it is also disabled if the more general options @option{-funroll-loops}
-or @option{-funroll-all-loops} are either enabled or explicitly disabled.
+and it is also not applied if the more general options @option{-funroll-loops}
+or @option{-funroll-all-loops} are either enabled or explicitly disabled,
+or, per loop, when @option{-fprofile-use} provides profile feedback.
 
 @opindex mdispatch-scheduler
 @item -mdispatch-scheduler
