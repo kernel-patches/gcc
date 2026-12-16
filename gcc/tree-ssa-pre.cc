@@ -1527,7 +1527,7 @@ get_expr_type (const pre_expr e)
    them to be usable without finding leaders).  */
 
 static tree
-get_representative_for (const pre_expr e, basic_block b = NULL)
+get_representative_for (const pre_expr e, basic_block b)
 {
   tree name, valnum = NULL_TREE;
   unsigned int value_id = get_expr_value_id (e);
@@ -1559,7 +1559,8 @@ get_representative_for (const pre_expr e, basic_block b = NULL)
 		   is available in B.  */
 		if (! b
 		    || gimple_nop_p (def)
-		    || dominated_by_p (CDI_DOMINATORS, b, gimple_bb (def)))
+		    || (gimple_bb (def)
+			&& dominated_by_p (CDI_DOMINATORS, b, gimple_bb (def))))
 		  return name;
 	      }
 	    else if (rep->kind == CONSTANT)
@@ -1764,7 +1765,7 @@ phi_translate_1 (bitmap_set_t dest,
 		opresult = phi_translate (dest, leader, set1, set2, e);
 		if (opresult)
 		  {
-		    tree name = get_representative_for (opresult);
+		    tree name = get_representative_for (opresult, pred);
 		    changed |= name != op[n];
 		    op[n] = name;
 		  }
@@ -4753,8 +4754,9 @@ pre_valueize (tree name)
 	     do not have a definition (yet) but are not default defs either
 	     assume they are fine to use.  */
 	  basic_block def_bb = gimple_bb (SSA_NAME_DEF_STMT (tem));
-	  if (! def_bb
-	      || dominated_by_p (CDI_DOMINATORS, vn_context_bb, def_bb))
+	  if (gimple_nop_p (SSA_NAME_DEF_STMT (tem))
+	      || (def_bb
+		  && dominated_by_p (CDI_DOMINATORS, vn_context_bb, def_bb)))
 	    return tem;
 	  /* ??? Now we could look for a leader.  Ideally we'd somehow
 	     expose RPO VN leaders and get rid of AVAIL_OUT as well...  */

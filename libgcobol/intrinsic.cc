@@ -824,7 +824,7 @@ convert_to_zulu(cobol_tm &ctm)
   }
 
 static
-void
+bool
 ftime_replace(char *dest,
               char const * const dest_end,
               char const *       source,
@@ -864,6 +864,25 @@ ftime_replace(char *dest,
   cbl_char_t source_plus = charmap->mapped_character(ascii_plus);
   cbl_char_t source_D    = charmap->mapped_character(ascii_D   );
   cbl_char_t source_M    = charmap->mapped_character(ascii_M   );
+
+  /* We need to know if the format is basic common time.  We determine that
+     by looking for a decimal point that is flanked by mss.s
+     characters.  */
+
+  bool basic_common_time = false;
+  const char *plooker = source + stride;
+  while( plooker < source_end )
+    {
+    if(    charmap->getch(plooker, size_t(0))        == decimal_point
+        && charmap->getch(plooker-3*stride, size_t(0)) == source_m
+        && charmap->getch(plooker-stride, size_t(0)) == source_s
+        && charmap->getch(plooker+stride, size_t(0)) == source_s )
+      {
+      basic_common_time = true;
+      break;
+      }
+    plooker += stride;
+    }
 
   while( source < source_end && dest < dest_end )
     {
@@ -946,8 +965,17 @@ ftime_replace(char *dest,
     else if( fchar == decimal_point )
       {
       saw_decimal_point = true;
-      ncount = 1;
-      src = source;
+      if( basic_common_time )
+        {
+        // With basic common time, we don't output a decimal point.
+        source += stride;
+        continue;
+        }
+      else
+        {
+        ncount = 1;
+        src = source;
+        }
       }
     else if( fchar == source_s )
       {
@@ -998,6 +1026,7 @@ ftime_replace(char *dest,
         }
       }
     }
+  return basic_common_time;
   }
 
 //
@@ -1303,16 +1332,33 @@ __gg__combined_datetime(cblc_field_t *dest,
                         size_t arg2_offset,
                         size_t arg2_size)
   {
+  // FUNCTION COMBINED-DATETIME
+
+  /* The specified computation is val1 + val2/100,000.  So, when val2 has
+     no decimal places, we multiply val1 by 100,000, add in val2, and specify
+     five rdigits.
+
+     When val2 does have additional rdigits, that gets added to five to get
+     the final rdigits value.  */
+
   __int128 val1 = (int)(__gg__int128_from_qualified_field(arg1,
                                                           arg1_offset,
                                                           arg1_size));
   __int128 val2 = (int)(__gg__int128_from_qualified_field(arg2,
                                                           arg2_offset,
                                                           arg2_size));
-  __int128 value = val1 * 1000000 + val2;
+  int rdigits = get_scaled_rdigits(arg2);
+  if( arg2->rdigits < 0 )
+    {
+    val2 *= __gg__power_of_ten(-arg2->rdigits);
+    }
+
+  rdigits += 5;
+
+  __int128 value = val1 * __gg__power_of_ten(rdigits) + val2;
   __gg__int128_to_field(dest,
                         value,
-                        6,
+                        rdigits,
                         truncation_e,
                         NULL);
   }
@@ -1675,7 +1721,10 @@ __gg__formatted_current_date( cblc_field_t *dest, // Destination string
 
   char achftime[256];
   get_all_time(dest, achftime, ctm);
-  ftime_replace(d, dend, format, format_end, charmap_from, achftime);
+  if( ftime_replace(d, dend, format, format_end, charmap_from, achftime) )
+    {
+    __gg__adjust_dest_size(dest, format_end-format - charmap_from->stride());
+    }
   return;
   }
 
@@ -1719,11 +1768,14 @@ __gg__formatted_date(cblc_field_t *dest, // Destination string
   get_all_time(dest, achftime, ctm);
   if( __gg__exception_code )
     {
-     charmap_to->memset(d, dest_space, dend-d);
+    charmap_to->memset(d, dest_space, dend-d);
     }
   else
     {
-    ftime_replace(d, dend, format, format_end, charmap_from, achftime);
+    if( ftime_replace(d, dend, format, format_end, charmap_from, achftime) )
+      {
+      __gg__adjust_dest_size(dest, format_end-format - charmap_from->stride());
+      }
     }
   }
 
@@ -1786,7 +1838,10 @@ __gg__formatted_datetime( cblc_field_t *dest, // Destination string
     }
   else
     {
-    ftime_replace(d, dend, format, format_end, charmap_from, achftime);
+    if( ftime_replace(d, dend, format, format_end, charmap_from, achftime) )
+      {
+      __gg__adjust_dest_size(dest, format_end-format - charmap_from->stride());
+      }
     }
   }
 
@@ -1828,7 +1883,6 @@ __gg__formatted_time( cblc_field_t *dest,// Destination string
   const char *dend = d + dest->capacity;
   charmap_to->memset(d, dest_space, dest->capacity);
 
-
   struct cobol_tm ctm = {};
   populate_ctm_from_time( ctm,
                           par2,
@@ -1852,7 +1906,14 @@ __gg__formatted_time( cblc_field_t *dest,// Destination string
   else
     {
     __gg__adjust_dest_size(dest, format_end-format);
-    ftime_replace(d, dend, format, format_end, charmap_from, achftime);
+    bool trim = ftime_replace(d, dend,
+                              format, format_end,
+                              charmap_from,
+                              achftime);
+    if( trim )
+      {
+      __gg__adjust_dest_size(dest, format_end-format - charmap_from->stride());
+      }
     }
   }
 
@@ -4343,24 +4404,16 @@ __gg__variance( cblc_field_t *dest,
 
 extern "C"
 void
-__gg__when_compiled(cblc_field_t *dest, size_t tv_sec, long tv_nsec)
+__gg__when_compiled(cblc_field_t *dest, const char *when_compiled_string)
   {
-  struct cbl_timespec tp = {};
-  tp.tv_sec  = tv_sec;
-  tp.tv_nsec = tv_nsec;
-  char retval[DATE_STRING_BUFFER_SIZE];
-  timespec_to_string(retval, tp);
-
-  // Do these before the iconverter, because that routine can clobber the
-  // return value 'converted'
   charmap_t *charmap = __gg__get_charmap(dest->encoding);
   cbl_char_t space = charmap->mapped_character(ascii_space);
 
   size_t nbytes;
   const char *converted = __gg__iconverter(DEFAULT_SOURCE_ENCODING,
                                            dest->encoding,
-                                           retval,
-                                           strlen(retval),
+                                           when_compiled_string,
+                                           strlen(when_compiled_string),
                                            &nbytes);
   __gg__adjust_dest_size(dest, nbytes);
   size_t dest_length = dest->capacity;
@@ -5004,7 +5057,7 @@ fill_cobol_tm(cobol_tm &ctm,
   /* One format is special, in that the format has a decimal separator, but
      the data must not have the separator.  */
 
-  bool is_basic_common_time = strstr(format, "hhmmss.s") == format;
+  bool is_basic_common_time = strstr(format, "hhmmss.s");
 
   /* At this juncture, we expect both the format and the source to have valid
      data.  We walk the data, and report the point where the input data doesn't
@@ -5286,6 +5339,8 @@ __gg__test_formatted_datetime(cblc_field_t *dest,
                               size_t arg2_size)
 
   {
+  // FUNCTION TEST-FORMATTED-DATETIME
+
   struct cobol_tm ctm = {};
 
   int retval = fill_cobol_tm( ctm,
