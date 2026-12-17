@@ -51,80 +51,12 @@
   BUILTIN_VDQ_I (BINOP, addp, 0, DEFAULT)
   BUILTIN_VDQ_I (BINOPU, addp, 0, DEFAULT)
 
-  BUILTIN_VQW (BINOP, saddl2, 0, DEFAULT)
-  BUILTIN_VQW (BINOPU, uaddl2, 0, DEFAULT)
-  BUILTIN_VQW (BINOP, ssubl2, 0, DEFAULT)
-  BUILTIN_VQW (BINOPU, usubl2, 0, DEFAULT)
-  BUILTIN_VQW (BINOP, saddw2, 0, DEFAULT)
-  BUILTIN_VQW (BINOPU, uaddw2, 0, DEFAULT)
-  BUILTIN_VQW (BINOP, ssubw2, 0, DEFAULT)
-  BUILTIN_VQW (BINOPU, usubw2, 0, DEFAULT)
-  /* Implemented by aarch64_<ANY_EXTEND:su><ADDSUB:optab>l<mode>.  */
-  BUILTIN_VD_BHSI (BINOP, saddl, 0, DEFAULT)
-  BUILTIN_VD_BHSI (BINOPU, uaddl, 0, DEFAULT)
-  BUILTIN_VD_BHSI (BINOP, ssubl, 0, DEFAULT)
-  BUILTIN_VD_BHSI (BINOPU, usubl, 0, DEFAULT)
-  /* Implemented by aarch64_<ANY_EXTEND:su><ADDSUB:optab>w<mode>.  */
-  BUILTIN_VD_BHSI (BINOP, saddw, 0, DEFAULT)
-  BUILTIN_VD_BHSI (BINOPU, uaddw, 0, DEFAULT)
-  BUILTIN_VD_BHSI (BINOP, ssubw, 0, DEFAULT)
-  BUILTIN_VD_BHSI (BINOPU, usubw, 0, DEFAULT)
-  /* Implemented by aarch64_<sur>h<addsub><mode>.  */
-  BUILTIN_VDQ_BHSI (BINOP, shadd, 0, DEFAULT)
-  BUILTIN_VDQ_BHSI (BINOP, shsub, 0, DEFAULT)
-  BUILTIN_VDQ_BHSI (BINOPU, uhadd, 0, DEFAULT)
-  BUILTIN_VDQ_BHSI (BINOPU, uhsub, 0, DEFAULT)
-  BUILTIN_VDQ_BHSI (BINOP, srhadd, 0, DEFAULT)
-  BUILTIN_VDQ_BHSI (BINOPU, urhadd, 0, DEFAULT)
-
   /* Implemented by aarch64_<su>addlp<mode>.  */
   BUILTIN_VDQV_L (UNOP, saddlp, 0, DEFAULT)
   BUILTIN_VDQV_L (UNOPU, uaddlp, 0, DEFAULT)
 
-  /* Implemented by aarch64_<su>addlv<mode>.  */
-  BUILTIN_VDQV_L (UNOP, saddlv, 0, DEFAULT)
-  BUILTIN_VDQV_L (UNOPU, uaddlv, 0, DEFAULT)
-
   BUILTIN_VDQV_L (BINOP, sadalp, 0, DEFAULT)
   BUILTIN_VDQV_L (BINOPU, uadalp, 0, DEFAULT)
-
-  /* Implemented by aarch64_<sur>abal<mode>.  */
-  BUILTIN_VD_BHSI (TERNOP, sabal, 0, DEFAULT)
-  BUILTIN_VD_BHSI (TERNOPU, uabal, 0, DEFAULT)
-
-  /* Implemented by aarch64_<sur>abal2<mode>.  */
-  BUILTIN_VQW (TERNOP, sabal2, 0, DEFAULT)
-  BUILTIN_VQW (TERNOPU, uabal2, 0, DEFAULT)
-
-  /* Implemented by aarch64_<sur>abdl<mode>.  */
-  BUILTIN_VD_BHSI (BINOP, sabdl, 0, DEFAULT)
-  BUILTIN_VD_BHSI (BINOPU, uabdl, 0, DEFAULT)
-
-  /* Implemented by aarch64_<sur>abdl2<mode>.  */
-  BUILTIN_VQW (BINOP, sabdl2, 0, DEFAULT)
-  BUILTIN_VQW (BINOPU, uabdl2, 0, DEFAULT)
-
-  /* Implemented by aarch64_<sur><addsub>hn<mode>.  */
-  BUILTIN_VQN (BINOP, addhn, 0, DEFAULT)
-  BUILTIN_VQN (BINOPU, addhn, 0, DEFAULT)
-  BUILTIN_VQN (BINOP, subhn, 0, DEFAULT)
-  BUILTIN_VQN (BINOPU, subhn, 0, DEFAULT)
-  BUILTIN_VQN (BINOP, raddhn, 0, DEFAULT)
-  BUILTIN_VQN (BINOPU, raddhn, 0, DEFAULT)
-  BUILTIN_VQN (BINOP, rsubhn, 0, DEFAULT)
-  BUILTIN_VQN (BINOPU, rsubhn, 0, DEFAULT)
-  /* Implemented by aarch64_<sur><addsub>hn2<mode>.  */
-  BUILTIN_VQN (TERNOP, addhn2, 0, DEFAULT)
-  BUILTIN_VQN (TERNOPU, addhn2, 0, DEFAULT)
-  BUILTIN_VQN (TERNOP, subhn2, 0, DEFAULT)
-  BUILTIN_VQN (TERNOPU, subhn2, 0, DEFAULT)
-  BUILTIN_VQN (TERNOP, raddhn2, 0, DEFAULT)
-  BUILTIN_VQN (TERNOPU, raddhn2, 0, DEFAULT)
-  BUILTIN_VQN (TERNOP, rsubhn2, 0, DEFAULT)
-  BUILTIN_VQN (TERNOPU, rsubhn2, 0, DEFAULT)
-
-  /* Implemented by aarch64_s<optab><mode>.  */
-  BUILTIN_VSDQ_I (UNOP, sqabs, 0, DEFAULT)
 
   BUILTIN_VQW (BINOP, vec_widen_smult_hi_, 10, DEFAULT)
   BUILTIN_VQW (BINOPU, vec_widen_umult_hi_, 10, DEFAULT)

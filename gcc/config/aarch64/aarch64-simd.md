@@ -1016,15 +1016,21 @@
 
 (define_insn "aarch64_<su>abdl<mode>_hi_internal"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
-	(abs:<VWIDE>
-	  (minus:<VWIDE>
-	    (ANY_EXTEND:<VWIDE>
+	(zero_extend:<VWIDE>
+	  (minus:<VHALF>
+	    (USMAX:<VHALF>
 	      (vec_select:<VHALF>
 		(match_operand:VQW 1 "register_operand" "w")
-		(match_operand:VQW 3 "vect_par_cnst_hi_half" "")))
-	    (ANY_EXTEND:<VWIDE>
+		(match_operand:VQW 3 "vect_par_cnst_hi_half" ""))
 	      (vec_select:<VHALF>
 		(match_operand:VQW 2 "register_operand" "w")
+		(match_dup 3)))
+	    (<max_opp>:<VHALF>
+	      (vec_select:<VHALF>
+		(match_dup 1)
+		(match_dup 3))
+	      (vec_select:<VHALF>
+		(match_dup 2)
 		(match_dup 3))))))]
   "TARGET_SIMD"
   "<su>abdl2\t%0.<Vwtype>, %1.<Vtype>, %2.<Vtype>"
@@ -1033,19 +1039,36 @@
 
 (define_insn "aarch64_<su>abdl<mode>_lo_internal"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
-	(abs:<VWIDE>
-	  (minus:<VWIDE>
-	    (ANY_EXTEND:<VWIDE>
+	(zero_extend:<VWIDE>
+	  (minus:<VHALF>
+	    (USMAX:<VHALF>
 	      (vec_select:<VHALF>
 		(match_operand:VQW 1 "register_operand" "w")
-		(match_operand:VQW 3 "vect_par_cnst_lo_half" "")))
-	    (ANY_EXTEND:<VWIDE>
+		(match_operand:VQW 3 "vect_par_cnst_lo_half" ""))
 	      (vec_select:<VHALF>
 		(match_operand:VQW 2 "register_operand" "w")
+		(match_dup 3)))
+	    (<max_opp>:<VHALF>
+	      (vec_select:<VHALF>
+		(match_dup 1)
+		(match_dup 3))
+	      (vec_select:<VHALF>
+		(match_dup 2)
 		(match_dup 3))))))]
   "TARGET_SIMD"
   "<su>abdl\t%0.<Vwtype>, %1.<Vhalftype>, %2.<Vhalftype>"
   [(set_attr "type" "neon_abd_long")]
+)
+
+(define_expand "vec_widen_<su>abd_<mode>"
+  [(match_operand:<VWIDE> 0 "register_operand")
+   (ANY_EXTEND:<VWIDE> (match_operand:VD_BHSI 1 "register_operand"))
+   (ANY_EXTEND:<VWIDE> (match_operand:VD_BHSI 2 "register_operand"))]
+  "TARGET_SIMD"
+  {
+    emit_insn (gen_aarch64_<su>abdl<mode> (operands[0], operands[1], operands[2]));
+    DONE;
+  }
 )
 
 (define_expand "vec_widen_<su>abd_hi_<mode>"
@@ -1125,21 +1148,6 @@
   "TARGET_SIMD"
   "<su>abal2\t%0.<Vwtype>, %2.<Vtype>, %3.<Vtype>"
   [(set_attr "type" "neon_arith_acc<q>")]
-)
-
-(define_expand "aarch64_<su>abal2<mode>"
-  [(match_operand:<VDBLW> 0 "register_operand")
-   (match_operand:<VDBLW> 1 "register_operand")
-   (USMAX:VQW
-     (match_operand:VQW 2 "register_operand")
-     (match_operand:VQW 3 "register_operand"))]
-  "TARGET_SIMD"
-  {
-    rtx hi = aarch64_simd_vect_par_cnst_half (<MODE>mode, <nunits>, true);
-    emit_insn (gen_aarch64_<su>abal2<mode>_insn (operands[0], operands[1],
-						 operands[2], operands[3], hi));
-    DONE;
-  }
 )
 
 (define_expand "@aarch64_<su>adalp<mode>"
@@ -3877,6 +3885,25 @@
   [(set_attr "type" "neon_reduc_add<VDQV_L:q>")]
 )
 
+(define_insn "*aarch64_<su>addlv<VDQV_L:mode>_ze<GPI:mode>_2"
+ [(set (match_operand:GPI 0 "register_operand" "=w")
+       (zero_extend:GPI
+	  (unspec:<VWIDE_S>
+	    [(plus:<VDBLW>
+	      (vec_select:<VDBLW>
+		(ANY_EXTEND:<VDQV_L:V2XWIDE> (match_operand:VDQV_L 1 "register_operand" "w"))
+		(match_operand:<VDQV_L:V2XWIDE> 2 "vect_par_cnst_select_half"))
+	      (vec_select:<VDBLW>
+		(ANY_EXTEND:<VDQV_L:V2XWIDE> (match_dup 1))
+		(match_operand:<VDQV_L:V2XWIDE> 3 "vect_par_cnst_select_half")))]
+	    UNSPEC_ADDV)))]
+ "TARGET_SIMD
+  && (GET_MODE_SIZE (<GPI:MODE>mode) > GET_MODE_SIZE (<VWIDE_S>mode))
+  && !aarch64_pars_overlap_p (operands[2], operands[3])"
+ "<su>addl<vp>\\t%<VDQV_L:Vwstype>0<VDQV_L:Vwsuf>, %1.<VDQV_L:Vtype>"
+  [(set_attr "type" "neon_reduc_add<VDQV_L:q>")]
+)
+
 (define_expand "@aarch64_<su>addlp<mode>"
   [(set (match_operand:<VDBLW> 0 "register_operand")
 	(plus:<VDBLW>
@@ -5467,6 +5494,16 @@
   [(set_attr "type" "neon_<ADDSUB:optab>_long")]
 )
 
+(define_expand "vec_widen_<su>add_<mode>"
+  [(match_operand:<VWIDE> 0 "register_operand")
+   (ANY_EXTEND:<VWIDE> (match_operand:VD_BHSI 1 "register_operand"))
+   (ANY_EXTEND:<VWIDE> (match_operand:VD_BHSI 2 "register_operand"))]
+  "TARGET_SIMD"
+{
+  emit_insn (gen_aarch64_<su>addl<mode> (operands[0], operands[1], operands[2]));
+  DONE;
+})
+
 (define_expand "vec_widen_<su>add_lo_<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (ANY_EXTEND:<VWIDE> (match_operand:VQW 1 "register_operand"))
@@ -5491,6 +5528,16 @@
   DONE;
 })
 
+(define_expand "vec_widen_<su>sub_<mode>"
+  [(match_operand:<VWIDE> 0 "register_operand")
+   (ANY_EXTEND:<VWIDE> (match_operand:VD_BHSI 1 "register_operand"))
+   (ANY_EXTEND:<VWIDE> (match_operand:VD_BHSI 2 "register_operand"))]
+  "TARGET_SIMD"
+{
+  emit_insn (gen_aarch64_<su>subl<mode> (operands[0], operands[1], operands[2]));
+  DONE;
+})
+
 (define_expand "vec_widen_<su>sub_lo_<mode>"
   [(match_operand:<VWIDE> 0 "register_operand")
    (ANY_EXTEND:<VWIDE> (match_operand:VQW 1 "register_operand"))
@@ -5512,54 +5559,6 @@
   rtx p = aarch64_simd_vect_par_cnst_half (<MODE>mode, <nunits>, true);
   emit_insn (gen_aarch64_<su>subl<mode>_hi_internal (operands[0], operands[1],
 						     operands[2], p));
-  DONE;
-})
-
-(define_expand "aarch64_saddl2<mode>"
-  [(match_operand:<VWIDE> 0 "register_operand")
-   (match_operand:VQW 1 "register_operand")
-   (match_operand:VQW 2 "register_operand")]
-  "TARGET_SIMD"
-{
-  rtx p = aarch64_simd_vect_par_cnst_half (<MODE>mode, <nunits>, true);
-  emit_insn (gen_aarch64_saddl<mode>_hi_internal (operands[0], operands[1],
-                                                  operands[2], p));
-  DONE;
-})
-
-(define_expand "aarch64_uaddl2<mode>"
-  [(match_operand:<VWIDE> 0 "register_operand")
-   (match_operand:VQW 1 "register_operand")
-   (match_operand:VQW 2 "register_operand")]
-  "TARGET_SIMD"
-{
-  rtx p = aarch64_simd_vect_par_cnst_half (<MODE>mode, <nunits>, true);
-  emit_insn (gen_aarch64_uaddl<mode>_hi_internal (operands[0], operands[1],
-                                                  operands[2], p));
-  DONE;
-})
-
-(define_expand "aarch64_ssubl2<mode>"
-  [(match_operand:<VWIDE> 0 "register_operand")
-   (match_operand:VQW 1 "register_operand")
-   (match_operand:VQW 2 "register_operand")]
-  "TARGET_SIMD"
-{
-  rtx p = aarch64_simd_vect_par_cnst_half (<MODE>mode, <nunits>, true);
-  emit_insn (gen_aarch64_ssubl<mode>_hi_internal (operands[0], operands[1],
-						operands[2], p));
-  DONE;
-})
-
-(define_expand "aarch64_usubl2<mode>"
-  [(match_operand:<VWIDE> 0 "register_operand")
-   (match_operand:VQW 1 "register_operand")
-   (match_operand:VQW 2 "register_operand")]
-  "TARGET_SIMD"
-{
-  rtx p = aarch64_simd_vect_par_cnst_half (<MODE>mode, <nunits>, true);
-  emit_insn (gen_aarch64_usubl<mode>_hi_internal (operands[0], operands[1],
-						operands[2], p));
   DONE;
 })
 
@@ -5652,18 +5651,6 @@
   [(set_attr "type" "neon_sub_widen")]
 )
 
-(define_insn "aarch64_<ANY_EXTEND:su>subw<mode>_internal"
-  [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
-	(minus:<VWIDE> (match_operand:<VWIDE> 1 "register_operand" "w")
-	  (ANY_EXTEND:<VWIDE>
-	    (vec_select:<VHALF>
-	      (match_operand:VQW 2 "register_operand" "w")
-	      (match_operand:VQW 3 "vect_par_cnst_lo_half" "")))))]
-  "TARGET_SIMD"
-  "<ANY_EXTEND:su>subw\\t%0.<Vwtype>, %1.<Vwtype>, %2.<Vhalftype>"
-  [(set_attr "type" "neon_sub_widen")]
-)
-
 (define_insn "aarch64_<ANY_EXTEND:su>subw2<mode>_internal"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(minus:<VWIDE> (match_operand:<VWIDE> 1 "register_operand" "w")
@@ -5686,19 +5673,6 @@
   [(set_attr "type" "neon_add_widen")]
 )
 
-(define_insn "aarch64_<ANY_EXTEND:su>addw<mode>_internal"
-  [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
-	(plus:<VWIDE>
-	  (ANY_EXTEND:<VWIDE>
-	    (vec_select:<VHALF>
-	      (match_operand:VQW 2 "register_operand" "w")
-	      (match_operand:VQW 3 "vect_par_cnst_lo_half" "")))
-	  (match_operand:<VWIDE> 1 "register_operand" "w")))]
-  "TARGET_SIMD"
-  "<ANY_EXTEND:su>addw\\t%0.<Vwtype>, %1.<Vwtype>, %2.<Vhalftype>"
-  [(set_attr "type" "neon_add_widen")]
-)
-
 (define_insn "aarch64_<ANY_EXTEND:su>addw2<mode>_internal"
   [(set (match_operand:<VWIDE> 0 "register_operand" "=w")
 	(plus:<VWIDE>
@@ -5711,29 +5685,6 @@
   "<ANY_EXTEND:su>addw2\\t%0.<Vwtype>, %1.<Vwtype>, %2.<Vtype>"
   [(set_attr "type" "neon_add_widen")]
 )
-
-(define_expand "aarch64_<ANY_EXTEND:su><ADDSUB:optab>w2<mode>"
-  [(set (match_operand:<VWIDE> 0 "register_operand")
-	(ADDSUB:<VWIDE>
-	  (ANY_EXTEND:<VWIDE>
-	    (vec_select:<VHALF>
-	      (match_operand:VQW 2 "register_operand")
-	      (match_dup 3)))
-	  (match_operand:<VWIDE> 1 "register_operand")))]
-  "TARGET_SIMD"
-{
-  /* We still do an emit_insn rather than relying on the pattern above
-     because for the MINUS case the operands would need to be swapped
-     around.  */
-  operands[3]
-    = aarch64_simd_vect_par_cnst_half (<MODE>mode, <nunits>, true);
-  emit_insn (gen_aarch64_<ANY_EXTEND:su><ADDSUB:optab>w2<mode>_internal(
-						       operands[0],
-						       operands[1],
-						       operands[2],
-						       operands[3]));
-  DONE;
-})
 
 ;; <su><r>h<addsub>.
 
@@ -5771,7 +5722,7 @@
   }
 )
 
-(define_expand "aarch64_<su>hsub<mode>"
+(define_expand "@aarch64_<su>hsub<mode>"
   [(set (match_operand:VDQ_BHSI 0 "register_operand")
 	(truncate:VDQ_BHSI
 	  (ashiftrt:<V2XWIDE>
@@ -5787,10 +5738,10 @@
   }
 )
 
-(define_insn "*aarch64_<su>h<ADDSUB:optab><mode><vczle><vczbe>_insn"
+(define_insn "*aarch64_<ANY_EXTEND:su>h<ADDSUB:optab><mode><vczle><vczbe>_insn"
   [(set (match_operand:VDQ_BHSI 0 "register_operand" "=w")
 	(truncate:VDQ_BHSI
-	  (ashiftrt:<V2XWIDE>
+	  (SHIFTRT:<V2XWIDE>
 	    (ADDSUB:<V2XWIDE>
 	      (ANY_EXTEND:<V2XWIDE>
 		(match_operand:VDQ_BHSI 1 "register_operand" "w"))
@@ -5798,7 +5749,7 @@
 		(match_operand:VDQ_BHSI 2 "register_operand" "w")))
 	    (match_operand:<V2XWIDE> 3 "aarch64_simd_imm_one"))))]
   "TARGET_SIMD"
-  "<su>h<ADDSUB:optab>\\t%0.<Vtype>, %1.<Vtype>, %2.<Vtype>"
+  "<ANY_EXTEND:su>h<ADDSUB:optab>\\t%0.<Vtype>, %1.<Vtype>, %2.<Vtype>"
   [(set_attr "type" "neon_<ADDSUB:optab>_halve<q>")]
 )
 
@@ -5821,30 +5772,30 @@
 
 ;; <r><addsub>hn<q>.
 
-(define_insn "aarch64_<optab>hn<mode>_insn<vczle><vczbe>"
+(define_insn "aarch64_<SHIFTRT:su><ADDSUB:optab>hn<mode>_insn<vczle><vczbe>"
   [(set (match_operand:<VNARROWQ> 0 "register_operand" "=w")
 	(truncate:<VNARROWQ>
-	  (ashiftrt:VQN
+	  (SHIFTRT:VQN
 	    (ADDSUB:VQN (match_operand:VQN 1 "register_operand" "w")
 			(match_operand:VQN 2 "register_operand" "w"))
 	    (match_operand:VQN 3 "aarch64_simd_shift_imm_vec_exact_top"))))]
   "TARGET_SIMD"
-  "<optab>hn\\t%0.<Vntype>, %1.<Vtype>, %2.<Vtype>"
-  [(set_attr "type" "neon_<optab>_halve_narrow_q")]
+  "<ADDSUB:optab>hn\\t%0.<Vntype>, %1.<Vtype>, %2.<Vtype>"
+  [(set_attr "type" "neon_<ADDSUB:optab>_halve_narrow_q")]
 )
 
-(define_insn "aarch64_r<optab>hn<mode>_insn<vczle><vczbe>"
+(define_insn "aarch64_r<su><ADDSUB:optab>hn<mode>_insn<vczle><vczbe>"
   [(set (match_operand:<VNARROWQ> 0 "register_operand" "=w")
 	(truncate:<VNARROWQ>
-	  (ashiftrt:VQN
+	  (SHIFTRT:VQN
 	    (plus:VQN
 	      (ADDSUB:VQN (match_operand:VQN 1 "register_operand" "w")
 			  (match_operand:VQN 2 "register_operand" "w"))
 	      (match_operand:VQN 3 "aarch64_simd_raddsubhn_imm_vec"))
 	    (match_operand:VQN 4 "aarch64_simd_shift_imm_vec_exact_top"))))]
   "TARGET_SIMD"
-  "r<optab>hn\\t%0.<Vntype>, %1.<Vtype>, %2.<Vtype>"
-  [(set_attr "type" "neon_<optab>_halve_narrow_q")]
+  "r<ADDSUB:optab>hn\\t%0.<Vntype>, %1.<Vtype>, %2.<Vtype>"
+  [(set_attr "type" "neon_<ADDSUB:optab>_halve_narrow_q")]
 )
 
 (define_expand "aarch64_<optab>hn<mode>"
@@ -5856,79 +5807,61 @@
     rtx shft
       = aarch64_simd_gen_const_vector_dup (<MODE>mode,
 				GET_MODE_UNIT_BITSIZE (<MODE>mode) / 2);
-    emit_insn (gen_aarch64_<optab>hn<mode>_insn (operands[0], operands[1],
-						 operands[2], shft));
+    emit_insn (gen_aarch64_s<optab>hn<mode>_insn (operands[0], operands[1],
+						  operands[2], shft));
     DONE;
   }
 )
 
-(define_expand "aarch64_r<optab>hn<mode>"
-  [(set (match_operand:<VNARROWQ> 0 "register_operand")
-	(ADDSUB:VQN (match_operand:VQN 1 "register_operand")
-		    (match_operand:VQN 2 "register_operand")))]
-  "TARGET_SIMD"
-  {
-    rtx shft
-      = aarch64_simd_gen_const_vector_dup (<MODE>mode,
-				GET_MODE_UNIT_BITSIZE (<MODE>mode) / 2);
-    rtx rnd
-      = aarch64_simd_gen_const_vector_dup (<MODE>mode,
-	HOST_WIDE_INT_1U << (GET_MODE_UNIT_BITSIZE (<MODE>mode) / 2 - 1));
-    emit_insn (gen_aarch64_r<optab>hn<mode>_insn (operands[0], operands[1],
-						  operands[2], rnd, shft));
-    DONE;
-  }
-)
-
-(define_insn "aarch64_<optab>hn2<mode>_insn_le"
+(define_insn "aarch64_<su><ADDSUB:optab>hn2<mode>_insn_le"
   [(set (match_operand:<VNARROWQ2> 0 "register_operand" "=w")
 	(vec_concat:<VNARROWQ2>
 	  (match_operand:<VNARROWQ> 1 "register_operand" "0")
 	  (truncate:<VNARROWQ>
-	    (ashiftrt:VQN
+	    (SHIFTRT:VQN
 	      (ADDSUB:VQN (match_operand:VQN 2 "register_operand" "w")
 			  (match_operand:VQN 3 "register_operand" "w"))
 	      (match_operand:VQN 4 "aarch64_simd_shift_imm_vec_exact_top")))))]
   "TARGET_SIMD && !BYTES_BIG_ENDIAN"
-  "<optab>hn2\\t%0.<V2ntype>, %2.<Vtype>, %3.<Vtype>"
-  [(set_attr "type" "neon_<optab>_halve_narrow_q")]
+  "<ADDSUB:optab>hn2\\t%0.<V2ntype>, %2.<Vtype>, %3.<Vtype>"
+  [(set_attr "type" "neon_<ADDSUB:optab>_halve_narrow_q")]
 )
 
-(define_insn "aarch64_r<optab>hn2<mode>_insn_le"
+(define_insn "aarch64_r<su><ADDSUB:optab>hn2<mode>_insn_le"
   [(set (match_operand:<VNARROWQ2> 0 "register_operand" "=w")
 	(vec_concat:<VNARROWQ2>
 	  (match_operand:<VNARROWQ> 1 "register_operand" "0")
 	  (truncate:<VNARROWQ>
-	    (ashiftrt:VQN
+	    (SHIFTRT:VQN
 	      (plus:VQN
 		(ADDSUB:VQN (match_operand:VQN 2 "register_operand" "w")
 			    (match_operand:VQN 3 "register_operand" "w"))
 		(match_operand:VQN 4 "aarch64_simd_raddsubhn_imm_vec"))
 	      (match_operand:VQN 5 "aarch64_simd_shift_imm_vec_exact_top")))))]
   "TARGET_SIMD && !BYTES_BIG_ENDIAN"
-  "r<optab>hn2\\t%0.<V2ntype>, %2.<Vtype>, %3.<Vtype>"
-  [(set_attr "type" "neon_<optab>_halve_narrow_q")]
+  "r<ADDSUB:optab>hn2\\t%0.<V2ntype>, %2.<Vtype>, %3.<Vtype>"
+  [(set_attr "type" "neon_<ADDSUB:optab>_halve_narrow_q")]
 )
 
-(define_insn "aarch64_<optab>hn2<mode>_insn_be"
+(define_insn "aarch64_<su><ADDSUB:optab>hn2<mode>_insn_be"
   [(set (match_operand:<VNARROWQ2> 0 "register_operand" "=w")
 	(vec_concat:<VNARROWQ2>
 	  (truncate:<VNARROWQ>
-	    (ashiftrt:VQN
+	    (SHIFTRT:VQN
 	      (ADDSUB:VQN (match_operand:VQN 2 "register_operand" "w")
 			  (match_operand:VQN 3 "register_operand" "w"))
 	      (match_operand:VQN 4 "aarch64_simd_shift_imm_vec_exact_top")))
 	  (match_operand:<VNARROWQ> 1 "register_operand" "0")))]
   "TARGET_SIMD && BYTES_BIG_ENDIAN"
-  "<optab>hn2\\t%0.<V2ntype>, %2.<Vtype>, %3.<Vtype>"
-  [(set_attr "type" "neon_<optab>_halve_narrow_q")]
+  "<ADDSUB:optab>hn2\\t%0.<V2ntype>, %2.<Vtype>, %3.<Vtype>"
+  [(set_attr "type" "neon_<ADDSUB:optab>_halve_narrow_q")]
 )
 
-(define_insn "aarch64_r<optab>hn2<mode>_insn_be"
+(define_insn "aarch64_r<su><ADDSUB:optab>hn2<mode>_insn_be"
   [(set (match_operand:<VNARROWQ2> 0 "register_operand" "=w")
 	(vec_concat:<VNARROWQ2>
 	  (truncate:<VNARROWQ>
-	    (ashiftrt:VQN
+	    (SHIFTRT:VQN
 	      (plus:VQN
 		(ADDSUB:VQN (match_operand:VQN 2 "register_operand" "w")
 			    (match_operand:VQN 3 "register_operand" "w"))
@@ -5936,51 +5869,8 @@
 	      (match_operand:VQN 5 "aarch64_simd_shift_imm_vec_exact_top")))
 	  (match_operand:<VNARROWQ> 1 "register_operand" "0")))]
   "TARGET_SIMD && BYTES_BIG_ENDIAN"
-  "r<optab>hn2\\t%0.<V2ntype>, %2.<Vtype>, %3.<Vtype>"
-  [(set_attr "type" "neon_<optab>_halve_narrow_q")]
-)
-
-(define_expand "aarch64_<optab>hn2<mode>"
-  [(match_operand:<VNARROWQ2> 0 "register_operand")
-   (match_operand:<VNARROWQ> 1 "register_operand")
-   (ADDSUB:VQN (match_operand:VQN 2 "register_operand")
-	       (match_operand:VQN 3 "register_operand"))]
-  "TARGET_SIMD"
-  {
-    rtx shft
-      = aarch64_simd_gen_const_vector_dup (<MODE>mode,
-				GET_MODE_UNIT_BITSIZE (<MODE>mode) / 2);
-    if (BYTES_BIG_ENDIAN)
-      emit_insn (gen_aarch64_<optab>hn2<mode>_insn_be (operands[0],
-				operands[1], operands[2], operands[3], shft));
-    else
-      emit_insn (gen_aarch64_<optab>hn2<mode>_insn_le (operands[0],
-				operands[1], operands[2], operands[3], shft));
-    DONE;
-  }
-)
-
-(define_expand "aarch64_r<optab>hn2<mode>"
-  [(match_operand:<VNARROWQ2> 0 "register_operand")
-   (match_operand:<VNARROWQ> 1 "register_operand")
-   (ADDSUB:VQN (match_operand:VQN 2 "register_operand")
-	       (match_operand:VQN 3 "register_operand"))]
-  "TARGET_SIMD"
-  {
-    rtx shft
-      = aarch64_simd_gen_const_vector_dup (<MODE>mode,
-				GET_MODE_UNIT_BITSIZE (<MODE>mode) / 2);
-    rtx rnd
-      = aarch64_simd_gen_const_vector_dup (<MODE>mode,
-	HOST_WIDE_INT_1U << (GET_MODE_UNIT_BITSIZE (<MODE>mode) / 2 - 1));
-    if (BYTES_BIG_ENDIAN)
-      emit_insn (gen_aarch64_r<optab>hn2<mode>_insn_be (operands[0],
-				operands[1], operands[2], operands[3], rnd, shft));
-    else
-      emit_insn (gen_aarch64_r<optab>hn2<mode>_insn_le (operands[0],
-				operands[1], operands[2], operands[3], rnd, shft));
-    DONE;
-  }
+  "r<ADDSUB:optab>hn2\\t%0.<V2ntype>, %2.<Vtype>, %3.<Vtype>"
+  [(set_attr "type" "neon_<ADDSUB:optab>_halve_narrow_q")]
 )
 
 ;; Optimize ((a + b) >> n) + c where n is half the bitsize of the vector
@@ -6017,7 +5907,7 @@
 (define_insn_and_split "*shrn_to_subhn_<mode>"
   [(set (match_operand:<VNARROWQ> 0 "register_operand" "=&w")
 	(truncate:<VNARROWQ>
-	  (lshiftrt:VQN
+	  (SHIFTRT:VQN
 	    (not:VQN (match_operand:VQN 1 "register_operand" "w"))
 	    (match_operand:VQN 2 "aarch64_simd_shift_imm_vec_exact_top"))))]
   "TARGET_SIMD"
@@ -6031,7 +5921,7 @@
   else
     tmp = gen_rtx_REG (<MODE>mode, REGNO (operands[0]));
   emit_move_insn (tmp, CONSTM1_RTX (<MODE>mode));
-  emit_insn (gen_aarch64_subhn<mode>_insn (operands[0], tmp,
+  emit_insn (gen_aarch64_<su>subhn<mode>_insn (operands[0], tmp,
 					   operands[1], operands[2]));
   DONE;
 })
@@ -7606,13 +7496,6 @@
 	    (match_operand:SI 2 "aarch64_simd_shift_imm_offset_<vn_mode>"))))]
   "TARGET_SIMD"
   {
-    if (<CODE> == TRUNCATE
-	&& INTVAL (operands[2]) == GET_MODE_UNIT_BITSIZE (<VNARROWQ>mode))
-      {
-	rtx tmp0 = aarch64_gen_shareable_zero (<MODE>mode);
-	emit_insn (gen_aarch64_raddhn<mode> (operands[0], operands[1], tmp0));
-	DONE;
-      }
     /* Use this expander to create the rounding constant vector, which is
        1 << (shift - 1).  Use wide_int here to ensure that the right TImode
        RTL is generated when handling the DImode expanders.  */
@@ -7890,14 +7773,6 @@
    (match_operand:SI 3 "aarch64_simd_shift_imm_offset_<vn_mode>")]
   "TARGET_SIMD"
   {
-    if (<CODE> == TRUNCATE
-	&& INTVAL (operands[3]) == GET_MODE_UNIT_BITSIZE (<VNARROWQ>mode))
-      {
-	rtx tmp = aarch64_gen_shareable_zero (<MODE>mode);
-	emit_insn (gen_aarch64_raddhn2<mode> (operands[0], operands[1],
-					      operands[2], tmp));
-	DONE;
-      }
     /* Use this expander to create the rounding constant vector, which is
        1 << (shift - 1).  Use wide_int here to ensure that the right TImode
        RTL is generated when handling the DImode expanders.  */

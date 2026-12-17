@@ -7342,11 +7342,15 @@ get_probe_interval (void)
 
 #define SPLIT_STACK_AVAILABLE 256
 
-/* Return true if push2/pop2 can be generated.  */
+/* Return true if push2/pop2 can be generated in the prologue and
+   epilogue of the current function.  */
 
 static bool
 ix86_can_use_push2pop2 (void)
 {
+  if (!TARGET_APX_PUSH2POP2 || cfun->machine->func_type != TYPE_NORMAL)
+    return false;
+
   /* Use push2/pop2 only if the incoming stack is 16-byte aligned.  */
   unsigned int incoming_stack_boundary
     = (crtl->parm_stack_boundary > ix86_incoming_stack_boundary
@@ -7354,18 +7358,21 @@ ix86_can_use_push2pop2 (void)
   return incoming_stack_boundary % 128 == 0;
 }
 
-/* Helper function to determine whether push2/pop2 can be used in prologue or
-   epilogue for register save/restore.  */
+/* Return true if at least one push2/pop2 is generated when NREGS
+   registers are saved with push in the prologue.  SP_OFFSET is the
+   offset of the stack pointer from the CFA before the first register
+   is saved.  */
+
 static bool
-ix86_pro_and_epilogue_can_use_push2pop2 (int nregs)
+ix86_pro_and_epilogue_can_use_push2pop2 (int nregs, HOST_WIDE_INT sp_offset)
 {
   if (!ix86_can_use_push2pop2 ())
     return false;
-  int aligned = cfun->machine->fs.sp_offset % 16 == 0;
-  return TARGET_APX_PUSH2POP2
-	 && !cfun->machine->frame.save_regs_using_mov
-	 && cfun->machine->func_type == TYPE_NORMAL
-	 && (nregs + aligned) >= 3;
+
+  /* The first register is saved with push when the stack pointer
+     is not 16-byte aligned.  */
+  bool aligned = sp_offset % 16 == 0;
+  return nregs + aligned >= 3;
 }
 
 /* Return true if ix86_adjust_stack_and_probe uses a probing loop,
@@ -7385,7 +7392,9 @@ static bool
 save_regs_using_push_pop (HOST_WIDE_INT to_allocate, HOST_WIDE_INT allocate)
 {
   return ((!to_allocate && cfun->machine->frame.nregs <= 1)
-	  || (TARGET_64BIT && allocate >= HOST_WIDE_INT_C (0x80000000))
+	  /* The offset of a register save slot from the stack pointer
+	     has to be a valid immediate.  */
+	  || allocate >= HOST_WIDE_INT_C (0x80000000)
 	  /* If static stack checking is enabled and done with probes,
 	     the registers need to be saved before allocating the frame.  */
 	  || flag_stack_check == STATIC_BUILTIN_STACK_CHECK
@@ -7452,6 +7461,21 @@ ix86_compute_frame_layout (void)
   frame->nregs = ix86_nsaved_regs ();
   frame->nsseregs = ix86_nsaved_sseregs ();
 
+  /* Skip return address and error code in exception handler.  */
+  offset = INCOMING_FRAME_SP_OFFSET;
+
+  /* Skip pushed static chain.  */
+  if (ix86_static_chain_on_stack)
+    offset += UNITS_PER_WORD;
+
+  /* Skip saved base pointer.  */
+  if (frame_pointer_needed)
+    offset += UNITS_PER_WORD;
+  frame->hfp_save_offset = offset;
+
+  /* The traditional frame pointer location is at the top of the frame.  */
+  frame->hard_frame_pointer_offset = offset;
+
   /* 64-bit MS ABI seem to require stack alignment to be always 16,
      except for function prologues, leaf functions and when the default
      incoming stack boundary is overridden at command line or via
@@ -7461,7 +7485,7 @@ ix86_compute_frame_layout (void)
      at call sites, including profile function calls.
 
      For APX push2/pop2, the stack also requires 128b alignment.  */
-  if ((ix86_pro_and_epilogue_can_use_push2pop2 (frame->nregs)
+  if ((ix86_pro_and_epilogue_can_use_push2pop2 (frame->nregs, offset)
        && crtl->preferred_stack_boundary < 128)
       || (((TARGET_64BIT_MS_ABI || TARGET_MACHO)
 	   && crtl->preferred_stack_boundary < 128)
@@ -7543,21 +7567,6 @@ ix86_compute_frame_layout (void)
 
   frame->save_regs_using_mov
     = TARGET_PROLOGUE_USING_MOVE && m->use_fast_prologue_epilogue;
-
-  /* Skip return address and error code in exception handler.  */
-  offset = INCOMING_FRAME_SP_OFFSET;
-
-  /* Skip pushed static chain.  */
-  if (ix86_static_chain_on_stack)
-    offset += UNITS_PER_WORD;
-
-  /* Skip saved base pointer.  */
-  if (frame_pointer_needed)
-    offset += UNITS_PER_WORD;
-  frame->hfp_save_offset = offset;
-
-  /* The traditional frame pointer location is at the top of the frame.  */
-  frame->hard_frame_pointer_offset = offset;
 
   /* Register save area */
   offset += frame->nregs * UNITS_PER_WORD;
@@ -7982,9 +7991,7 @@ ix86_emit_save_regs (void)
   rtx_insn *insn;
   bool use_ppx = TARGET_APX_PPX && !crtl->calls_eh_return;
 
-  if (!TARGET_APX_PUSH2POP2
-      || !ix86_can_use_push2pop2 ()
-      || cfun->machine->func_type != TYPE_NORMAL)
+  if (!ix86_can_use_push2pop2 ())
     {
       for (regno = FIRST_PSEUDO_REGISTER - 1; regno >= 0; regno--)
 	if (GENERAL_REGNO_P (regno) && ix86_save_reg (regno, true, true))
@@ -8310,7 +8317,7 @@ pro_epilogue_adjust_stack (rtx dest, rtx src, rtx offset,
       rtx r;
 
       gcc_assert (m->fs.cfa_reg == src);
-      m->fs.cfa_offset += INTVAL (offset);
+      m->fs.cfa_offset -= INTVAL (offset);
       m->fs.cfa_reg = dest;
 
       r = gen_rtx_PLUS (Pmode, src, offset);
@@ -8932,7 +8939,7 @@ output_adjust_stack_and_probe (rtx reg)
   char loop_lab[32];
   rtx xops[2];
 
-  ASM_GENERATE_INTERNAL_LABEL (loop_lab, "LPSRL", labelno++);
+  ASM_GENERATE_INTERNAL_LABEL (loop_lab, "LASPL", labelno++);
 
   /* Loop.  */
   ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, loop_lab);
@@ -10248,8 +10255,6 @@ ix86_expand_prologue (void)
 	     pointer even after the frame pointer has been set up.  */
 	  if (sp_is_cfa_reg || TARGET_SEH)
 	    {
-	      if (sp_is_cfa_reg)
-		m->fs.cfa_offset += UNITS_PER_WORD;
 	      RTX_FRAME_RELATED_P (insn) = 1;
 	      add_reg_note (insn, REG_FRAME_RELATED_EXPR,
 			    gen_rtx_SET (stack_pointer_rtx,
@@ -10266,8 +10271,6 @@ ix86_expand_prologue (void)
 	  allocate -= UNITS_PER_WORD;
 	  if (sp_is_cfa_reg || TARGET_SEH)
 	    {
-	      if (sp_is_cfa_reg)
-		m->fs.cfa_offset += UNITS_PER_WORD;
 	      RTX_FRAME_RELATED_P (insn) = 1;
 	      add_reg_note (insn, REG_FRAME_RELATED_EXPR,
 			    gen_rtx_SET (stack_pointer_rtx,
@@ -10331,7 +10334,10 @@ ix86_expand_prologue (void)
       add_reg_note (insn, REG_CFA_ADJUST_CFA, NULL);
 
       if (m->fs.cfa_reg == stack_pointer_rtx)
-	m->fs.cfa_reg = hard_frame_pointer_rtx;
+	{
+	  m->fs.cfa_reg = hard_frame_pointer_rtx;
+	  m->fs.cfa_offset = frame.hard_frame_pointer_offset;
+	}
       m->fs.fp_offset = frame.hard_frame_pointer_offset;
       m->fs.fp_valid = true;
     }
@@ -10421,17 +10427,15 @@ ix86_emit_restore_reg_using_pop (rtx reg, bool ppx_p)
     }
 
   /* When the frame pointer is the CFA, and we pop it, we are
-     swapping back to the stack pointer as the CFA.  This happens
-     for stack frames that don't allocate other data, so we assume
-     the stack pointer is now pointing at the return address, i.e.
-     the function entry state, which makes the offset be 1 word.  */
+     swapping back to the stack pointer as the CFA.  The offset
+     of the stack pointer is already updated for the pop.  */
   if (reg == hard_frame_pointer_rtx)
     {
       m->fs.fp_valid = false;
       if (m->fs.cfa_reg == hard_frame_pointer_rtx)
 	{
 	  m->fs.cfa_reg = stack_pointer_rtx;
-	  m->fs.cfa_offset -= UNITS_PER_WORD;
+	  m->fs.cfa_offset = m->fs.sp_offset;
 
 	  add_reg_note (insn, REG_CFA_DEF_CFA,
 			plus_constant (Pmode, stack_pointer_rtx,
@@ -10529,7 +10533,7 @@ ix86_emit_restore_regs_using_pop (bool ppx_p)
 /* Emit code to restore saved registers using POP2 insns.  */
 
 static void
-ix86_emit_restore_regs_using_pop2 (void)
+ix86_emit_restore_regs_using_pop2 (bool ppx_p)
 {
   int regno;
   int regno_list[2];
@@ -10553,7 +10557,7 @@ ix86_emit_restore_regs_using_pop2 (void)
 							       regno_list[0]),
 						  gen_rtx_REG (word_mode,
 							       regno_list[1]),
-						  TARGET_APX_PPX);
+						  ppx_p);
 		loaded_regnum = 0;
 		regno_list[0] = regno_list[1] = -1;
 	      }
@@ -10561,14 +10565,14 @@ ix86_emit_restore_regs_using_pop2 (void)
 	else
 	  {
 	    ix86_emit_restore_reg_using_pop (gen_rtx_REG (word_mode, regno),
-					     TARGET_APX_PPX);
+					     ppx_p);
 	    aligned = true;
 	  }
       }
 
   if (loaded_regnum == 1)
     ix86_emit_restore_reg_using_pop (gen_rtx_REG (word_mode, regno_list[0]),
-				     TARGET_APX_PPX);
+				     ppx_p);
 }
 
 /* Emit code and notes for the LEAVE instruction.  If insn is non-null,
@@ -10802,7 +10806,7 @@ ix86_emit_outlined_ms2sysv_restore (const struct ix86_frame &frame,
 
       /* At this point, R10 should point to frame.stack_realign_offset.  */
       if (m->fs.cfa_reg == stack_pointer_rtx)
-	m->fs.cfa_offset += m->fs.sp_offset - frame.stack_realign_offset;
+	m->fs.cfa_offset -= m->fs.sp_offset - frame.stack_realign_offset;
       m->fs.sp_offset = frame.stack_realign_offset;
     }
 
@@ -10948,8 +10952,7 @@ ix86_expand_epilogue (int style)
     {
       /* Ensure that the entire register save area is addressable via
 	 the stack pointer, if we will restore SSE regs via sp.  */
-      if (TARGET_64BIT
-	  && m->fs.sp_offset > 0x7fffffff
+      if (m->fs.sp_offset > 0x7fffffff
 	  && sp_valid_at (frame.stack_realign_offset + 1)
 	  && (frame.nsseregs + frame.nregs) != 0)
 	{
@@ -11125,12 +11128,10 @@ ix86_expand_epilogue (int style)
 				     m->fs.cfa_reg == stack_pointer_rtx);
 	}
 
-      if (TARGET_APX_PUSH2POP2
-	  && ix86_can_use_push2pop2 ()
-	  && m->func_type == TYPE_NORMAL)
-	ix86_emit_restore_regs_using_pop2 ();
+      if (ix86_can_use_push2pop2 ())
+	ix86_emit_restore_regs_using_pop2 (m->fs.apx_ppx_used);
       else
-	ix86_emit_restore_regs_using_pop (TARGET_APX_PPX);
+	ix86_emit_restore_regs_using_pop (m->fs.apx_ppx_used);
     }
 
   /* If we used a stack pointer and haven't already got rid of it,
@@ -22296,7 +22297,8 @@ ix86_class_max_nregs (reg_class_t rclass, machine_mode mode)
     }
   else
     {
-      if (COMPLEX_MODE_P (mode))
+      if (COMPLEX_MODE_P (mode)
+	  || (mode == V16DFmode && MAYBE_SSE_CLASS_P (rclass)))
 	return 2;
       else
 	return 1;
@@ -22647,6 +22649,9 @@ ix86_hard_regno_nregs (unsigned int regno, machine_mode mode)
   /* Register pair for mask registers.  */
   if (mode == P2QImode || mode == P2HImode)
     return 2;
+  /* Register pair for ACE top1pd.  */
+  if (SSE_REGNO_P (regno) && mode == V16DFmode)
+    return 2;
 
   return 1;
 }
@@ -22655,7 +22660,7 @@ ix86_hard_regno_nregs (unsigned int regno, machine_mode mode)
 unsigned int
 ix86_regmode_natural_size (machine_mode mode)
 {
-  if (mode == P2HImode || mode == P2QImode)
+  if (mode == P2HImode || mode == P2QImode || mode == V16DFmode)
     return GET_MODE_SIZE (mode) / 2;
   return UNITS_PER_WORD;
 }
@@ -22707,6 +22712,11 @@ ix86_hard_regno_mode_ok (unsigned int regno, machine_mode mode)
 	  && (VALID_AVX256_REG_OR_OI_MODE (mode)
 	      || VALID_AVX512VL_128_REG_MODE (mode)))
 	return true;
+
+      /* Register pair only starts at even register number for
+	 ACE top1pd.  */
+      if (TARGET_ACEOPFP64 && mode == V16DFmode)
+	return MOD2_SSE_REGNO_P (regno);
 
       /* xmm16-xmm31 are only available for AVX-512.  */
       if (EXT_REX_SSE_REGNO_P (regno))
@@ -30588,12 +30598,7 @@ ix86_get_separate_components (void)
 
   for (unsigned int regno = 0; regno < FIRST_PSEUDO_REGISTER; regno++)
     if (GENERAL_REGNO_P (regno) && ix86_save_reg (regno, true, true))
-      {
-	/* Skip registers with large offsets, where a pseudo may be needed.  */
-	if (IN_RANGE (offset, -0x8000, 0x7fff))
-	  bitmap_set_bit (components, regno);
-	offset += UNITS_PER_WORD;
-      }
+      bitmap_set_bit (components, regno);
 
   /* Don't mess with the following registers.  */
   if (frame_pointer_needed)

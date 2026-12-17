@@ -12410,6 +12410,95 @@ proc check_effective_target_acev1 { } {
     } "-macev1" ]
 }
 
+# Return 1 if avx10_3 instructions can be compiled.
+proc check_effective_target_avx10_3 { } {
+    return [check_no_compiler_messages avx10_3 object {
+	typedef int __m128i __attribute__ ((__vector_size__ (16)));
+	typedef _Float16 __v8hf __attribute__ ((__vector_size__ (16)));
+	typedef _Float16 __m128h __attribute__ ((__vector_size__ (16)));
+	__m128i
+	__mm_cvts_ph_bf4 (__m128h __A)
+	{
+	  return (__m128i) __builtin_ia32_vcvtph2bf4s128 ((__v8hf) __A);
+	}
+
+    } "-mavx10.3" ]
+}
+
+# Return 1 if acev2 instructions can be compiled.
+proc check_effective_target_acev2 { } {
+    return [check_no_compiler_messages acev2 object {
+	typedef char __m512i __attribute__ ((__vector_size__ (64)));
+	typedef char __v64qi __attribute__ ((__vector_size__ (64)));
+	void
+	_tile_op4mxbsu_ps (__m512i __A, __m512i __B)
+	{
+	  __builtin_ia32_top4mxbsups (1, (__v64qi) __A, (__v64qi) __B, 9);
+	}
+
+    } "-macev2" ]
+}
+
+# Return 1 if aceopfp16 instructions can be compiled.
+proc check_effective_target_aceopfp16 { } {
+    return [check_no_compiler_messages aceopfp16 object {
+	typedef _Float16 __m512h __attribute__ ((__vector_size__ (64)));
+	typedef _Float16 __v32hf __attribute__ ((__vector_size__ (64)));
+	void
+	_tile_op2ph_ps (__m512h __A, __m512h __B)
+	{
+	  __builtin_ia32_top2phps (1, (__v32hf) __A, (__v32hf) __B);
+	}
+
+    } "-maceopfp16" ]
+}
+
+# Return 1 if aceopfp32 instructions can be compiled.
+proc check_effective_target_aceopfp32 { } {
+    return [check_no_compiler_messages aceopfp32 object {
+	typedef float __m512 __attribute__ ((__vector_size__ (64)));
+	typedef float __v16sf __attribute__ ((__vector_size__ (64)));
+	void
+	_tile_op1ps (__m512 __A, __m512 __B)
+	{
+	  __builtin_ia32_top1ps_round (1, (__v16sf) __A, (__v16sf) __B, 4);
+	}
+
+    } "-maceopfp32" ]
+}
+
+# Return 1 if aceopfp64 instructions can be compiled.
+proc check_effective_target_aceopfp64 { } {
+    return [check_no_compiler_messages aceopfp64 object {
+	typedef double __m512d __attribute__ ((__vector_size__ (64)));
+	typedef double __v8df __attribute__ ((__vector_size__ (64)));
+	void
+	_tile_op1pd (__m512d __A, __m512d __B, __m512d __C)
+	{
+	  __builtin_ia32_top1pd_round (1, (__v8df) __A, (__v8df) __B,
+				       (__v8df) __C, 4);
+	}
+
+    } "-maceopfp64" ]
+}
+
+# Return 1 if avx10vpmldsabflydq instructions can be compiled.
+proc check_effective_target_avx10vpmldsabflydq { } {
+    return [check_no_compiler_messages avx10vpmldsabflydq object {
+	typedef int __m128i __attribute__ ((__vector_size__ (16)));
+	typedef int __v4si __attribute__ ((__vector_size__ (16)));
+	__m128i
+	_mm_mldsabflydq_epi32 (__m128i __A, __m128i __B,
+			      __m128i __C)
+	{
+	  return (__m128i) __builtin_ia32_mldsabflydq128 ((__v4si) __A,
+							  (__v4si) __B,
+							  (__v4si) __C,
+							  1);
+	}
+    } "-mavx10vpmldsabflydq" ]
+}
+
 # Return 1 if sse instructions can be compiled.
 proc check_effective_target_sse { } {
     return [check_no_compiler_messages sse object {

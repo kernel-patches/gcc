@@ -1556,7 +1556,9 @@ See RS/6000 and PowerPC Options.
 -mavxneconvert  -mcmpccxadd  -mamx-fp16  -mprefetchi  -mraoint
 -mamx-complex  -mavxvnniint16  -msm3  -msha512  -msm4  -mapxf
 -musermsr  -mavx10.1  -mavx10.2  -mamx-avx512  -mmovrs  -mamx-movrs
--mavx512bmm  -mavx10v2aux  -macev1  -mavx10v1aux
+-mavx512bmm  -mavx10v2aux  -macev1  -mavx10v1aux  -mavx10.3  -mavx10bmm
+-macev2  -maceopfp16  -maceopfp32  -maceopfp64  -mavx10vpmldsabflydq
+-muserdoitm
 -mcldemote  -mms-bitfields  -mno-align-stringops  -minline-all-stringops
 -minline-stringops-dynamically  -mstringop-strategy=@var{alg}
 -mkl  -mwidekl
@@ -35565,14 +35567,14 @@ AVXIFMA, AVXVNNIINT8, AVXNECONVERT, CMPCCXADD, AVXVNNIINT16, SHA512, SM3 and
 SM4 instruction set support.
 
 @item novalake
-Intel Nova Lake CPU with 64-bit extensions, MOVBE, MMX, SSE, SSE2, SSE3,
-SSSE3, SSE4.1, SSE4.2, POPCNT, CX16,
-AES, PREFETCHW, PCLMUL, RDRND, XSAVE, XSAVEC,
-XSAVES, XSAVEOPT, FSGSBASE, PTWRITE, RDPID, SGX, GFNI-SSE, CLWB, MOVDIRI,
-MOVDIR64B, WAITPKG, ADCX, AVX, AVX2, BMI, BMI2, F16C, FMA, LZCNT, PCONFIG, PKU,
-VAES, VPCLMULQDQ, SERIALIZE, HRESET, AVX-VNNI, UINTR, AVXIFMA, AVXVNNIINT8,
-AVXNECONVERT, CMPCCXADD, AVXVNNIINT16, SHA512, SM3, SM4, PREFETCHI, APX_F,
-AVX10.1, AVX10.2 and MOVRS instruction set support.
+@itemx razorlake
+Intel Nova Lake/Razor Lake CPU with 64-bit extensions, MOVBE, MMX, SSE, SSE2,
+SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT, CX16, AES, PREFETCHW, PCLMUL, RDRND,
+XSAVE, XSAVEC, XSAVES, XSAVEOPT, FSGSBASE, PTWRITE, RDPID, SGX, GFNI-SSE, CLWB,
+MOVDIRI, MOVDIR64B, WAITPKG, ADCX, AVX, AVX2, BMI, BMI2, F16C, FMA, LZCNT,
+PCONFIG, PKU, VAES, VPCLMULQDQ, SERIALIZE, HRESET, AVX-VNNI, UINTR, AVXIFMA,
+AVXVNNIINT8, AVXNECONVERT, CMPCCXADD, AVXVNNIINT16, SHA512, SM3, SM4,
+PREFETCHI, APX_F, AVX10.1, AVX10.2 and MOVRS instruction set support.
 
 @item sapphirerapids
 @itemx emeraldrapids
@@ -35620,6 +35622,19 @@ UINTR, AMX-BF16, AMX-TILE, AMX-INT8, AVX-VNNI, AVX512FP16, AVX512BF16, AMX-FP16,
 PREFETCHI, AMX-COMPLEX, AVX10.1-512, AVX-IFMA, AVX-NE-CONVERT, AVX-VNNI-INT16,
 AVX-VNNI-INT8, CMPccXADD, SHA512, SM3, SM4, AVX10.2-512, APX_F, AMX-AVX512,
 AMX-FP8, MOVRS and AMX-MOVRS instruction set support.
+
+@item coralrapids
+Intel Coral Rapids CPU with 64-bit extensions, MOVBE, MMX, SSE, SSE2, SSE3,
+SSSE3, SSE4.1, SSE4.2, POPCNT, CX16, SAHF, FXSR, AVX, XSAVE, PCLMUL, FSGSBASE,
+RDRND, F16C, AVX2, BMI, BMI2, LZCNT, FMA, MOVBE, HLE, RDSEED, ADCX, PREFETCHW,
+AES, CLFLUSHOPT, XSAVEC, XSAVES, SGX, AVX512F, AVX512VL, AVX512BW, AVX512DQ,
+AVX512CD, PKU, AVX512VBMI, AVX512IFMA, SHA, AVX512VNNI, GFNI, VAES, AVX512VBMI2,
+VPCLMULQDQ, AVX512BITALG, RDPID, AVX512VPOPCNTDQ, PCONFIG, WBNOINVD, CLWB,
+MOVDIRI, MOVDIR64B, ENQCMD, CLDEMOTE, PTWRITE, WAITPKG, SERIALIZE, TSXLDTRK,
+UINTR, AMX-BF16, AMX-TILE, AMX-INT8, AVX-VNNI, AVX512FP16, AVX512BF16, AMX-FP16,
+PREFETCHI, AMX-COMPLEX, AVX10.1, AVX-IFMA, AVX-NE-CONVERT, AVX-VNNI-INT16,
+AVX-VNNI-INT8, CMPccXADD, SHA512, SM3, SM4, AVX10.2, APX_F, AMX-AVX512, AMX-FP8,
+MOVRS, AMX-MOVRS, AVX10_VPMLDSABFLYDQ instruction set support.
 
 @item bonnell
 @itemx atom
@@ -36567,6 +36582,53 @@ AVX10.1 and ACEV1 built-in functions and code generation.
 @item -mavx10v1aux
 Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX, AVX2,
 AVX10.1 and AVX10V1AUX built-in functions and code generation.
+
+@opindex mavx10.3
+@opindex mno-avx10.3
+@item -mavx10.3
+Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX, AVX2,
+AVX10.1, AVX10.2 and AVX10.3 built-in functions and code generation.
+
+@opindex mavx10bmm
+@opindex mno-avx10bmm
+@item -mavx10bmm
+Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX, AVX2,
+AVX10.1 and AVX10BMM built-in functions and code generation.
+
+@opindex macev2
+@opindex mno-acev2
+@item -macev2
+Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX, AVX2,
+AVX10.1, ACEv1 and ACEv2 built-in functions and code generation.
+
+@opindex maceopfp16
+@opindex mno-aceopfp16
+@item -maceopfp16
+Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX, AVX2,
+AVX10.1, ACEv1 and ACEOPFP16 built-in functions and code generation.
+
+@opindex maceopfp32
+@opindex mno-aceopfp32
+@item -maceopfp32
+Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX, AVX2,
+AVX10.1, ACEv1 and ACEOPFP32 built-in functions and code generation.
+
+@opindex maceopfp64
+@opindex mno-aceopfp64
+@item -maceopfp64
+Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX, AVX2,
+AVX10.1, ACEv1 and ACEOPFP64 built-in functions and code generation.
+
+@opindex mavx10vpmldsabflydq
+@opindex mno-avx10vpmldsabflydq
+@item -mavx10vpmldsabflydq
+Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX, AVX2,
+AVX10.1 and AVX10VPMLDSABFLYDQ built-in functions and code generation.
+
+@opindex muserdoitm
+@opindex mno-userdoitm
+@item -muserdoitm
+Support USER_DOITM built-in functions and code generation.
 @end table
 
 These additional options are available for the x86 processor family.

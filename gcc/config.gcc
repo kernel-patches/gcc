@@ -489,7 +489,11 @@ i[34567]86-*-* | x86_64-*-*)
 		       avx10_2minmaxintrin.h avx10_2copyintrin.h
 		       amxavx512intrin.h amxfp8intrin.h movrsintrin.h
 		       amxmovrsintrin.h avx512bmmintrin.h avx512bmmvlintrin.h
-		       avx10v2auxintrin.h avx10v1auxintrin.h acev1intrin.h"
+		       avx10v2auxintrin.h avx10v1auxintrin.h acev1intrin.h
+		       avx10_3int4fp4intrin.h avx10_3cvtbf16intrin.h
+		       avx10_3vpinterleaveintrin.h acev2intrin.h
+		       aceopfp16intrin.h aceopfp32intrin.h aceopfp64intrin.h
+		       avx10vpmldsabflydqintrin.h userdoitmintrin.h"
 	;;
 ia64-*-*)
 	extra_headers=ia64intrin.h
@@ -781,7 +785,7 @@ sapphirerapids alderlake rocketlake eden-x2 nano nano-1000 nano-2000 nano-3000 \
 nano-x2 eden-x4 nano-x4 lujiazui yongfeng shijidadao x86-64 x86-64-v2 \
 x86-64-v3 x86-64-v4 sierraforest graniterapids graniterapids-d grandridge \
 arrowlake arrowlake-s clearwaterforest pantherlake diamondrapids novalake \
-c86-4g-m4 c86-4g-m6 c86-4g-m7 c86-4g-m8 native"
+c86-4g-m4 c86-4g-m6 c86-4g-m7 c86-4g-m8 coralrapids native"
 
 # Additional x86 processors supported by --with-cpu=.  Each processor
 # MUST be separated by exactly one space.
