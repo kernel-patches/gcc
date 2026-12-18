@@ -123,6 +123,8 @@ aff_combination_scale (aff_tree *comb, const widest_int &scale_in)
       tree type = comb->type;
       if (POINTER_TYPE_P (type))
 	type = sizetype;
+      else
+	type = unsigned_type_for (type);
       if (comb->n < MAX_AFF_ELTS)
 	{
 	  comb->elts[comb->n].coef = scale;
@@ -183,6 +185,8 @@ aff_combination_add_elt (aff_tree *comb, tree elt, const widest_int &scale_in)
   type = comb->type;
   if (POINTER_TYPE_P (type))
     type = sizetype;
+  else
+    type = unsigned_type_for (type);
 
   if (scale == 1)
     elt = fold_convert (type, elt);
@@ -236,8 +240,13 @@ aff_combination_convert (aff_tree *comb, tree type, gimple *at)
     }
 
   comb->type = type;
-  if (comb->rest && !POINTER_TYPE_P (type))
-    comb->rest = fold_convert (type, comb->rest);
+  if (comb->rest)
+    {
+      if (POINTER_TYPE_P (type))
+	comb->rest = fold_convert (sizetype, comb->rest);
+      else
+	comb->rest = fold_convert (unsigned_type_for (type), comb->rest);
+    }
 
   if (TYPE_PRECISION (type) == TYPE_PRECISION (comb_type))
     return;
@@ -668,6 +677,11 @@ aff_combination_to_tree (aff_tree *comb)
 	  ++i;
 	}
     }
+  else
+    /* The affine combination is associated assuming twos-complement
+       behavior, make sure to not introduce signed overflow UB and
+       accumulate using an unsigned type.  */
+    type = unsigned_type_for (type);
 
   for (; i < comb->n; i++)
     expr = add_elt_to_tree (expr, type, comb->elts[i].val, comb->elts[i].coef);
@@ -843,7 +857,7 @@ public:
 
 void
 aff_combination_expand (aff_tree *comb ATTRIBUTE_UNUSED,
-			hash_map<tree, name_expansion *> **cache)
+			name_expansion_cache_t *cache)
 {
   unsigned i;
   aff_tree to_add, current, curre;
@@ -883,9 +897,39 @@ aff_combination_expand (aff_tree *comb ATTRIBUTE_UNUSED,
       if (TREE_CODE_CLASS (code) == tcc_reference)
 	continue;
 
+      /* When widening the result of an operation that cannot overflow
+	 because of undefined behavior distribute the widening into the
+	 operands of the operation.  This is valid for the operation in
+	 the IL but not for the associated affine combination we get
+	 from expanding it, which is why aff_combination_convert has
+	 to treat that as possibly wrapping.  */
+      tree etype = TREE_TYPE (name);
+      tree rhs1 = gimple_assign_rhs1 (def);
+      tree rhs2 = gimple_assign_rhs2 (def);
+      if ((code == PLUS_EXPR || code == MINUS_EXPR || code == NEGATE_EXPR
+	   || (code == MULT_EXPR && TREE_CODE (rhs2) == INTEGER_CST))
+	  && INTEGRAL_TYPE_P (comb->type)
+	  && INTEGRAL_TYPE_P (etype)
+	  && TYPE_OVERFLOW_UNDEFINED (etype)
+	  && TYPE_PRECISION (comb->type) > TYPE_PRECISION (etype))
+	{
+	  /* Elements have the precision of COMB, so E sign-extends NAME.  */
+	  gcc_checking_assert (TYPE_PRECISION (type)
+			       == TYPE_PRECISION (comb->type));
+	  etype = comb->type;
+	  rhs1 = fold_convert (etype, rhs1);
+	  if (rhs2)
+	    rhs2 = fold_convert (etype, rhs2);
+	}
+
+      /* Expansions are cached per name and the precision/sign they are
+	 computed in.  */
+      std::pair<tree, unsigned> key
+	(name, (((unsigned) TYPE_PRECISION (etype) << 1)
+		| TYPE_UNSIGNED (etype)));
       name_expansion **slot = NULL;
       if (*cache)
-	slot = (*cache)->get (name);
+	slot = (*cache)->get (key);
       exp = slot ? *slot : NULL;
       if (!exp)
 	{
@@ -896,15 +940,13 @@ aff_combination_expand (aff_tree *comb ATTRIBUTE_UNUSED,
 	    case PLUS_EXPR:
 	    case MINUS_EXPR:
 	    case MULT_EXPR:
-	      if (!expr_to_aff_combination (&current, code, TREE_TYPE (name),
-					    gimple_assign_rhs1 (def),
-					    gimple_assign_rhs2 (def)))
+	      if (!expr_to_aff_combination (&current, code, etype,
+					    rhs1, rhs2))
 		continue;
 	      break;
 	    case NEGATE_EXPR:
 	    case BIT_NOT_EXPR:
-	      if (!expr_to_aff_combination (&current, code, TREE_TYPE (name),
-					    gimple_assign_rhs1 (def)))
+	      if (!expr_to_aff_combination (&current, code, etype, rhs1))
 		continue;
 	      break;
 	    CASE_CONVERT:
@@ -932,8 +974,8 @@ aff_combination_expand (aff_tree *comb ATTRIBUTE_UNUSED,
 	  ::new (static_cast<void *> (exp)) name_expansion ();
 	  exp->in_progress = 1;
 	  if (!*cache)
-	    *cache = new hash_map<tree, name_expansion *>;
-	  (*cache)->put (name, exp);
+	    *cache = new hash_map<name_expansion_hash_t, name_expansion *>;
+	  (*cache)->put (key, exp);
 	  aff_combination_expand (&current, cache);
 	  exp->expansion = current;
 	  exp->in_progress = 0;
@@ -973,7 +1015,7 @@ aff_combination_expand (aff_tree *comb ATTRIBUTE_UNUSED,
 
 void
 tree_to_aff_combination_expand (tree expr, tree type, aff_tree *comb,
-				hash_map<tree, name_expansion *> **cache)
+				name_expansion_cache_t *cache)
 {
   tree_to_aff_combination (expr, type, comb);
   aff_combination_expand (comb, cache);
@@ -983,7 +1025,8 @@ tree_to_aff_combination_expand (tree expr, tree type, aff_tree *comb,
    hash_map::traverse.  */
 
 bool
-free_name_expansion (tree const &, name_expansion **value, void *)
+free_name_expansion (const std::pair<tree, unsigned> &,
+		     name_expansion **value, void *)
 {
   (*value)->~name_expansion ();
   free (*value);
@@ -994,7 +1037,7 @@ free_name_expansion (tree const &, name_expansion **value, void *)
    tree_to_aff_combination_expand.  */
 
 void
-free_affine_expand_cache (hash_map<tree, name_expansion *> **cache)
+free_affine_expand_cache (name_expansion_cache_t *cache)
 {
   if (!*cache)
     return;
@@ -1089,13 +1132,10 @@ static void
 print_aff (FILE *file, aff_tree *val)
 {
   unsigned i;
-  signop sgn = TYPE_SIGN (val->type);
-  if (POINTER_TYPE_P (val->type))
-    sgn = SIGNED;
   fprintf (file, "{\n  type = ");
   print_generic_expr (file, val->type, TDF_VOPS|TDF_MEMSYMS);
   fprintf (file, "\n  offset = ");
-  print_dec (val->offset, file, sgn);
+  print_dec (val->offset, file, SIGNED);
   if (val->n > 0)
     {
       fprintf (file, "\n  elements = {\n");
@@ -1105,7 +1145,7 @@ print_aff (FILE *file, aff_tree *val)
 	  print_generic_expr (file, val->elts[i].val, TDF_VOPS|TDF_MEMSYMS);
 
 	  fprintf (file, " * ");
-	  print_dec (val->elts[i].coef, file, sgn);
+	  print_dec (val->elts[i].coef, file, SIGNED);
 	  if (i != val->n - 1)
 	    fprintf (file, ", \n");
 	}

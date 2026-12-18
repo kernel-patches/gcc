@@ -8258,8 +8258,9 @@ pro_epilogue_adjust_stack (rtx dest, rtx src, rtx offset,
     {
       /* r11 is used by indirect sibcall return as well, set before the
 	 epilogue and used after the epilogue.  If r11 cannot be used,
-	 split the adjustment into steps that fit in an immediate.  */
-      if (style == 0 || !ix86_stack_adjust_r11_ok_p ())
+	 or if the offset is not a valid SImode constant, split the
+	 adjustment into steps that fit in an immediate.  */
+      if (style == 0 || Pmode == SImode || !ix86_stack_adjust_r11_ok_p ())
 	{
 	  HOST_WIDE_INT left = INTVAL (offset);
 	  /* Keep the stack pointer 16-byte aligned between the steps.  */
@@ -8886,7 +8887,7 @@ ix86_adjust_stack_and_probe (HOST_WIDE_INT size,
 	}
 
       /* Step 3: the loop.  */
-      rtx size_rtx = GEN_INT (rounded_size);
+      rtx size_rtx = gen_int_mode (rounded_size, Pmode);
       insn = emit_insn (gen_adjust_stack_and_probe (Pmode, sr.reg, sr.reg,
 						    size_rtx));
       if (m->fs.cfa_reg == stack_pointer_rtx)
@@ -10139,11 +10140,16 @@ ix86_expand_prologue (void)
       current_function_static_stack_size = stack_size;
     }
 
-  /* On SEH target with very large frame size, allocate an area to save
-     SSE registers (as the very large allocation won't be described).  */
-  if (TARGET_SEH
-      && frame.stack_pointer_offset > SEH_MAX_FRAME_SIZE
-      && !sse_registers_saved)
+  /* Without a valid frame pointer, the SSE registers are saved
+     relative to the stack pointer after the frame is allocated.  When
+     the register save area is not addressable from it, allocate an
+     area to save SSE registers first.  Do the same on SEH target with
+     very large frame size (as the very large allocation won't be
+     described).  */
+  if (!sse_registers_saved
+      && ((!m->fs.fp_valid
+	   && frame.stack_pointer_offset - frame.reg_save_offset > 0x7fffffff)
+	  || (TARGET_SEH && frame.stack_pointer_offset > SEH_MAX_FRAME_SIZE)))
     {
       HOST_WIDE_INT sse_size
 	= frame.sse_reg_save_offset - frame.reg_save_offset;
@@ -10194,8 +10200,10 @@ ix86_expand_prologue (void)
 	{
 	  HOST_WIDE_INT size = allocate;
 
-	  if (TARGET_64BIT && size >= HOST_WIDE_INT_C (0x80000000))
-	    size = 0x80000000 - get_stack_check_protect () - 1;
+	  /* Keep the end of the probed area below 2GB.  */
+	  HOST_WIDE_INT max_size = 0x7fffffff - get_stack_check_protect ();
+	  if (size > max_size)
+	    size = max_size;
 
 	  if (TARGET_STACK_PROBE)
 	    {
@@ -10280,7 +10288,7 @@ ix86_expand_prologue (void)
 	    }
 	}
 
-      emit_move_insn (eax, GEN_INT (allocate));
+      emit_move_insn (eax, gen_int_mode (allocate, Pmode));
       emit_insn (gen_allocate_stack_worker_probe (Pmode, eax, eax));
 
       /* Use the fact that AX still contains ALLOCATE.  */
@@ -11532,7 +11540,7 @@ ix86_expand_split_stack_prologue (void)
 	 the required frame size.  Since this is the very start of the
 	 function, the scratch register can be any caller-saved
 	 register which is not used for parameters.  */
-      offset = GEN_INT (- allocate);
+      offset = gen_int_mode (-allocate, Pmode);
 
       scratch_reg = gen_rtx_REG (Pmode, scratch_regno);
       if (!TARGET_64BIT || x86_64_immediate_operand (offset, Pmode))
@@ -11573,7 +11581,7 @@ ix86_expand_split_stack_prologue (void)
      we push the parameters; __morestack will return on a new stack
      anyhow.  In 64-bit mode we pass the parameters in r10 and
      r11.  */
-  allocate_rtx = GEN_INT (allocate);
+  allocate_rtx = gen_int_mode (allocate, word_mode);
   args_size = crtl->args.size >= 0 ? (HOST_WIDE_INT) crtl->args.size : 0;
   call_fusage = NULL_RTX;
   rtx pop = NULL_RTX;
@@ -11672,7 +11680,8 @@ ix86_expand_split_stack_prologue (void)
 	  fn = copy_to_suggested_reg (x, scratch_reg, Pmode);
 	}
 
-      rtx_insn *insn = emit_insn (gen_push (GEN_INT (args_size)));
+      rtx_insn *insn
+	= emit_insn (gen_push (gen_int_mode (args_size, word_mode)));
       add_reg_note (insn, REG_ARGS_SIZE, GEN_INT (UNITS_PER_WORD));
       insn = emit_insn (gen_push (allocate_rtx));
       add_reg_note (insn, REG_ARGS_SIZE, GEN_INT (2 * UNITS_PER_WORD));
@@ -21637,8 +21646,8 @@ ix86_vectorize_builtin_scatter (const_tree vectype,
 /* Return true if it is safe to use the rsqrt optabs to optimize
    1.0/sqrt.  */
 
-static bool
-use_rsqrt_p (machine_mode mode)
+bool
+ix86_use_rsqrt_p (machine_mode mode)
 {
   return ((mode == HFmode
 	   || (TARGET_SSE && TARGET_SSE_MATH))
@@ -29168,7 +29177,7 @@ ix86_optab_supported_p (int op, machine_mode mode1, machine_mode,
       return opt_type == OPTIMIZE_FOR_SPEED;
 
     case rsqrt_optab:
-      return opt_type == OPTIMIZE_FOR_SPEED && use_rsqrt_p (mode1);
+      return opt_type == OPTIMIZE_FOR_SPEED && ix86_use_rsqrt_p (mode1);
 
     default:
       return true;

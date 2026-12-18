@@ -2449,10 +2449,30 @@ get_load_store_type (vec_info  *vinfo, stmt_vec_info stmt_info,
 	 than the alignment boundary B.  Every vector access will
 	 be a multiple of B and so we are guaranteed to access a
 	 non-gap element in the same B-sized block.  */
-      if (overrun_p
-	  && gap < (vect_known_alignment_in_bytes (first_dr_info,
-						   vectype, off) / dr_size))
-	overrun_p = false;
+      if (overrun_p)
+	{
+	  unsigned int known_align
+	    = vect_known_alignment_in_bytes (first_dr_info, vectype, off);
+	  if (gap < known_align / dr_size)
+	    {
+	      overrun_p = false;
+	      /* In a partial-vector loop, any scalar iteration can be the
+		 last active one, so alignment only protects trailing gap
+		 elements up to the per-iteration step alignment.  */
+	      unsigned int step_align
+		= vect_dr_behavior (vinfo, first_dr_info)->step_alignment;
+	      if (gap >= MIN (known_align, step_align) / dr_size
+		  && LOOP_VINFO_CAN_USE_PARTIAL_VECTORS_P (loop_vinfo))
+		{
+		  if (dump_enabled_p ())
+		    dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
+				     "can't operate on partial vectors because "
+				     "alignment does not protect trailing gaps "
+				     "on partial iterations\n");
+		  LOOP_VINFO_CAN_USE_PARTIAL_VECTORS_P (loop_vinfo) = false;
+		}
+	    }
+	}
 
       /* When we have a contiguous access across loop iterations
 	 but the access in the loop doesn't cover the full vector
@@ -2499,7 +2519,19 @@ get_load_store_type (vec_info  *vinfo, stmt_vec_info stmt_info,
 		  && constant_multiple_p (nunits, remain, &num)
 		  && (vector_vector_composition_type (vectype, num, &half_vtype)
 		      != NULL_TREE))))
-	overrun_p = false;
+	{
+	  overrun_p = false;
+	  if (LOOP_VINFO_CAN_USE_PARTIAL_VECTORS_P (loop_vinfo))
+	    {
+	      if (dump_enabled_p ())
+		dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
+				 "can't operate on partial vectors because "
+				 "only unmasked loads handle access "
+				 "shortening required because of gaps at "
+				 "the end of the access\n");
+	      LOOP_VINFO_CAN_USE_PARTIAL_VECTORS_P (loop_vinfo) = false;
+	    }
+	}
 
       if (overrun_p && !can_overrun_p)
 	{
@@ -5768,7 +5800,9 @@ vectorizable_conversion (vec_info *vinfo,
   scalar_mode lhs_mode = SCALAR_TYPE_MODE (lhs_type);
   scalar_mode rhs_mode = SCALAR_TYPE_MODE (rhs_type);
   opt_scalar_mode rhs_mode_iter;
-  auto_vec<std::pair<tree, tree_code>, 2> converts;
+  vect_conversion_data _data;
+  vect_conversion_data &data = slp_node->get_data (_data);
+  vec<std::pair<tree, tree_code> > &converts = data.converts;
   bool evenodd_ok = false;
 
   /* Supportable by target?  */
@@ -5780,11 +5814,15 @@ vectorizable_conversion (vec_info *vinfo,
 	  && !CONVERT_EXPR_CODE_P (code))
 	return false;
       gcc_assert (code.is_tree_code ());
-      if (supportable_indirect_convert_operation (code,
-						  vectype_out, vectype_in,
-						  converts, slp_op0))
+      /* The conversion steps depend on the range of the operand, which is
+	 not available when transforming an epilogue.  Use the steps found
+	 during analysis.  */
+      if (!cost_vec
+	  || supportable_indirect_convert_operation (code,
+						     vectype_out, vectype_in,
+						     converts, slp_op0))
 	{
-	  gcc_assert (converts.length () <= 2);
+	  gcc_assert (!converts.is_empty () && converts.length () <= 2);
 	  if (converts.length () == 1)
 	    {
 	      code1 = converts[0].second;
@@ -6036,6 +6074,7 @@ vectorizable_conversion (vec_info *vinfo,
       if (modifier == NONE)
         {
 	  SLP_TREE_TYPE (slp_node) = type_conversion_vec_info_type;
+	  slp_node->data = new vect_conversion_data (std::move (data));
 	  vect_model_simple_cost (vinfo, (1 + multi_step_cvt),
 				  slp_node, cost_vec);
 	}
