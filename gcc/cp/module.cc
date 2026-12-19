@@ -22751,7 +22751,6 @@ lazy_load_binding (unsigned mod, tree ns, tree id, binding_slot *mslot)
   /* Make sure lazy loading from a template context behaves as if
      from a non-template context.  */
   processing_template_decl_sentinel ptds;
-
   /* Stop GC happening, even in outermost loads (because our caller
      could well be building up a lookup set).  */
   function_depth++;
@@ -22804,7 +22803,6 @@ lazy_load_pendings (tree ns, tree name)
   /* Make sure lazy loading from a template context behaves as if
      from a non-template context.  */
   processing_template_decl_sentinel ptds;
-
   pending_key key;
   key.ns = ns;
   key.id = name;

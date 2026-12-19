@@ -925,24 +925,52 @@ gimple_simplify_phiopt (bool early_p, tree type, gimple *comp_stmt,
   return NULL;
 }
 
-
-/* Returns true if the uses of the sequence SEQ contains only references to
-   BB0 or BB1 (but not both) or the references are outside of either BB0/BB1. */
-
-static bool
-check_uses (gimple_seq seq, basic_block bb0, basic_block bb1)
+namespace {
+/* The return values for check_uses. */
+enum references_info
 {
-  if (!seq)
-    return true;
-  gcc_checking_assert (bb0);
-  gcc_checking_assert (bb1);
+  /* Does not use any of the statements from either bb. */
+  ref_none,
+  /* References just the first statement from bb0. */
+  ref_bb0_first_stmt,
+  /* References a few statements from bb0. */
+  ref_bb0,
+  /* References just the first statement from bb0. */
+  ref_bb1_first_stmt,
+  /* References a few statements from bb1. */
+  ref_bb1,
+  /* References just the first statement from both bb0 and bb1. */
+  ref_both_first_stmt,
+  /* References a few statements from both bb1 and bb0
+     (and not just the first ones). */
+  ref_both,
+};
+}
+
+
+/* Returns usage information of the result R and the sequence SEQ.
+   STMT0 is the first statement of BB0 that could be referenced.
+   STMT1 is similar for BB1.
+   If R and SEQ does not reference any of the statements in BB0/BB1,
+   then ref_none is returned.
+   See references_info for other situtations.  */
+
+static references_info
+check_uses (tree r, gimple_seq seq,
+	    basic_block bb0, gimple *stmt0,
+	    basic_block bb1, gimple *stmt1)
+{
   struct bb_info {
     basic_block bb0;
     basic_block bb1;
-    bool bb0_referenced;
-    bool bb1_referenced;
+    gimple *stmt0;
+    gimple *stmt1;
+    bool stmt0_referenced;
+    bool stmt1_referenced;
+    bool other_bb0_referenced;
+    bool other_bb1_referenced;
   };
-  bb_info info = { bb0, bb1, false, false };
+  bb_info info = { bb0, bb1, stmt0, stmt1, false, false, false, false };
 
   walk_stmt_info wi = {};
   wi.info = &info;
@@ -961,30 +989,51 @@ check_uses (gimple_seq seq, basic_block bb0, basic_block bb1)
 	      // or is outside default defined one.
 	      if (sbb == nullptr)
 		return NULL_TREE;
+	      else if (stmt == uses->stmt0)
+		uses->stmt0_referenced = true;
+	      else if (stmt == uses->stmt1)
+		uses->stmt1_referenced = true;
 	      else if (sbb == uses->bb0)
 		{
-		  if (uses->bb1_referenced)
+		  // If the other bb has been referenced this can be short
+		  // cutted.
+		  if (uses->other_bb1_referenced || uses->stmt1_referenced)
 		    return use;
-		  uses->bb0_referenced = true;
+		  uses->other_bb0_referenced = true;
 		}
 	      else if (sbb == uses->bb1)
 		{
-		  if (uses->bb0_referenced)
+		  // If the other bb has been referenced this can be short
+		  // cutted.
+		  if (uses->other_bb0_referenced || uses->stmt0_referenced)
 		    return use;
-		  uses->bb1_referenced = true;
+		  uses->other_bb1_referenced = true;
 		}
 	      return NULL_TREE;
 	    };
 
+  fn(&r, nullptr, &wi);
 
   gimple_stmt_iterator gsi = gsi_last (seq);
   for( ; !gsi_end_p (gsi); gsi_prev (&gsi))
     {
       gimple *s = *gsi;
       if (walk_gimple_op (s, fn, &wi))
-	return false;
+	return ref_both;
     }
-  return true;
+  if (info.other_bb0_referenced && info.other_bb1_referenced)
+    return ref_both;
+  if (info.other_bb0_referenced)
+    return info.stmt1_referenced ? ref_both : ref_bb0;
+  if (info.other_bb1_referenced)
+    return info.stmt0_referenced ? ref_both : ref_bb1;
+  if (info.stmt0_referenced && info.stmt1_referenced)
+    return ref_both_first_stmt;
+  if (info.stmt0_referenced)
+    return ref_bb0_first_stmt;
+  if (info.stmt1_referenced)
+    return ref_bb1_first_stmt;
+  return ref_none;
 }
 
 /* one_feeding_comparison_into_p returns true if BB has one comparison
@@ -1051,110 +1100,139 @@ one_feeding_comparison_into_p (basic_block bb,
   return true;
 }
 
-/* empty_bb_or_one_feeding_into_p returns true if bb was empty basic block
-   or it has one cheap preparation statement that feeds into the PHI
-   statement and it sets STMT to that statement. */
-static bool
-empty_bb_or_one_feeding_into_p (basic_block bb,
-				gimple *phi,
-				gimple *&stmt)
+
+/* Like gsi_next_nondebug but also skips over NOPs and predicats.  */
+static void
+gsi_next_nondebug_nonnop_nonpredict (gimple_stmt_iterator *i)
+{
+  do
+    {
+      gsi_next_nondebug (i);
+    }
+  while (!gsi_end_p (*i)
+	 && (gimple_code (**i) == GIMPLE_PREDICT
+	     || gimple_code (**i) == GIMPLE_NOP));
+}
+
+namespace {
+enum bbfeeding_info
+{
+  invalid_bb,
+  empty_bb,
+  one_stmt_bb,
+  feeding_bb
+};
+}
+
+/* This returns empty_bb if bb was empty basic block.
+   or returns one_stmt_bb if it has one cheap preparation statement that feeds into the PHI
+   statement and it sets STMT to that statement.
+   Returns feeding_bb if the basic block is not empty but has a sequence of statements
+   feeding into the phi that has no side effects.   */
+static bbfeeding_info
+feeding_bb_info (basic_block bb,
+		 gimple *phi,
+		 gimple *&stmt)
 {
   stmt = nullptr;
   gimple *stmt_to_move = nullptr;
   tree lhs;
 
-  if (empty_block_p (bb))
-    return true;
+  if (!bb || empty_block_p (bb))
+    return empty_bb;
 
   if (!single_pred_p (bb))
-    return false;
+    return invalid_bb;
 
   /* The middle bb cannot have phi nodes as we don't
      move those assignments yet. */
   if (!gimple_seq_empty_p (phi_nodes (bb)))
-    return false;
+    return invalid_bb;
 
   gimple_stmt_iterator gsi;
 
   gsi = gsi_start_nondebug_after_labels_bb (bb);
+  bool more_than_one = false;
+  /* Skip over Predict and nop statements. */
+  if (!gsi_end_p (gsi)
+      && (gimple_code (*gsi) == GIMPLE_PREDICT
+	  || gimple_code (*gsi) == GIMPLE_NOP))
+    gsi_next_nondebug_nonnop_nonpredict (&gsi);
   while (!gsi_end_p (gsi))
     {
-      gimple *s = gsi_stmt (gsi);
-      gsi_next_nondebug (&gsi);
-      /* Skip over Predict and nop statements. */
-      if (gimple_code (s) == GIMPLE_PREDICT
-	  || gimple_code (s) == GIMPLE_NOP)
-	continue;
+      gimple *s = *gsi;
+      gsi_next_nondebug_nonnop_nonpredict (&gsi);
       /* If there is more one statement return false. */
       if (stmt_to_move)
-	return false;
-      stmt_to_move = s;
+	more_than_one = true;
+      if (gimple_vuse (s))
+	return invalid_bb;
+      if (gimple_could_trap_p (s)
+	  || gimple_has_side_effects (s))
+	return invalid_bb;
+      ssa_op_iter it;
+      tree use;
+      FOR_EACH_SSA_TREE_OPERAND (use, s, it, SSA_OP_USE)
+	if (ssa_name_maybe_undef_p (use))
+	  return invalid_bb;
+
+      /* Allow assignments but allow some builtin/internal calls.
+	 As const calls don't match any of the above, yet they could
+	 still have some side-effects - they could contain
+	 gimple_could_trap_p statements, like floating point
+	 exceptions or integer division by zero.  See PR70586.
+	 FIXME: perhaps gimple_has_side_effects or gimple_could_trap_p
+	 should handle this.
+	 Allow some known builtin/internal calls that are known not to
+	 trap: logical functions (e.g. bswap and bit counting). */
+      if (!is_gimple_assign (s))
+	{
+	  if (!is_gimple_call (s))
+	    return invalid_bb;
+	  combined_fn cfn = gimple_call_combined_fn (s);
+	  switch (cfn)
+	    {
+	    default:
+	      return invalid_bb;
+	    CASE_CFN_BSWAP:
+	    CASE_CFN_BITREVERSE:
+	    CASE_CFN_FFS:
+	    CASE_CFN_PARITY:
+	    CASE_CFN_POPCOUNT:
+	    CASE_CFN_CLZ:
+	    CASE_CFN_CTZ:
+	    case CFN_BUILT_IN_CLRSB:
+	    case CFN_BUILT_IN_CLRSBL:
+	    case CFN_BUILT_IN_CLRSBLL:
+	      lhs = gimple_call_lhs (s);
+	      break;
+	    }
+	}
+      else
+	lhs = gimple_assign_lhs (s);
+
+      gimple *use_stmt;
+      use_operand_p use_p;
+
+      /* Allow only a statement which feeds into the next stmt
+	 or the phi (when last statement).  */
+      if (!lhs || TREE_CODE (lhs) != SSA_NAME
+	  || !single_imm_use (lhs, &use_p, &use_stmt)
+	  || use_stmt != (gsi_end_p (gsi) ? phi : *gsi ))
+	return invalid_bb;
+      if (!stmt_to_move)
+	stmt_to_move = s;
     }
 
   /* The only statement here was a Predict or a nop statement
-     so return true. */
+     so return 1. */
   if (!stmt_to_move)
-    return true;
-
-  if (gimple_vuse (stmt_to_move))
-    return false;
-
-  if (gimple_could_trap_p (stmt_to_move)
-      || gimple_has_side_effects (stmt_to_move))
-    return false;
-
-  ssa_op_iter it;
-  tree use;
-  FOR_EACH_SSA_TREE_OPERAND (use, stmt_to_move, it, SSA_OP_USE)
-    if (ssa_name_maybe_undef_p (use))
-      return false;
-
-  /* Allow assignments but allow some builtin/internal calls.
-     As const calls don't match any of the above, yet they could
-     still have some side-effects - they could contain
-     gimple_could_trap_p statements, like floating point
-     exceptions or integer division by zero.  See PR70586.
-     FIXME: perhaps gimple_has_side_effects or gimple_could_trap_p
-     should handle this.
-     Allow some known builtin/internal calls that are known not to
-     trap: logical functions (e.g. bswap and bit counting). */
-  if (!is_gimple_assign (stmt_to_move))
-    {
-      if (!is_gimple_call (stmt_to_move))
-	return false;
-      combined_fn cfn = gimple_call_combined_fn (stmt_to_move);
-      switch (cfn)
-	{
-	default:
-	  return false;
-	CASE_CFN_BSWAP:
-	CASE_CFN_BITREVERSE:
-	CASE_CFN_FFS:
-	CASE_CFN_PARITY:
-	CASE_CFN_POPCOUNT:
-	CASE_CFN_CLZ:
-	CASE_CFN_CTZ:
-	case CFN_BUILT_IN_CLRSB:
-	case CFN_BUILT_IN_CLRSBL:
-	case CFN_BUILT_IN_CLRSBLL:
-	  lhs = gimple_call_lhs (stmt_to_move);
-	  break;
-	}
-    }
-  else
-    lhs = gimple_assign_lhs (stmt_to_move);
-
-  gimple *use_stmt;
-  use_operand_p use_p;
-
-  /* Allow only a statement which feeds into the other stmt.  */
-  if (!lhs || TREE_CODE (lhs) != SSA_NAME
-      || !single_imm_use (lhs, &use_p, &use_stmt)
-      || use_stmt != phi)
-    return false;
-
-  stmt = stmt_to_move;
-  return true;
+    return empty_bb;
+  /* For more than one, only allow matching up with a cast.  */
+  if (!more_than_one
+      || gimple_assign_cast_p (stmt_to_move))
+    stmt = stmt_to_move;
+  return more_than_one ? feeding_bb : one_stmt_bb;
 }
 
 /* Move STMT to before GSI and insert its defining
@@ -1186,14 +1264,17 @@ move_stmt (gimple *stmt, gimple_stmt_iterator *gsi, auto_bitmap &inserted_exprs)
 }
 
 /* RAII style class to temporarily remove flow sensitive
-   from ssa names defined by a gimple statement.  */
+   from ssa names defined by a gimple statement or
+   a whole Basic block.  */
 class auto_flow_sensitive
 {
 public:
   auto_flow_sensitive (gimple *s);
+  auto_flow_sensitive (basic_block bb);
   ~auto_flow_sensitive ();
 private:
-  auto_vec<std::pair<tree, flow_sensitive_info_storage>, 2> stack;
+  auto_vec<std::pair<tree, flow_sensitive_info_storage>, 4> stack;
+  void save_stmt (gimple *s);
 };
 
 /* Constructor for auto_flow_sensitive. Saves
@@ -1205,6 +1286,15 @@ auto_flow_sensitive::auto_flow_sensitive (gimple *s)
 {
   if (!s)
     return;
+  save_stmt (s);
+}
+
+/* Saves off the ssa names' flow sensitive information
+   that was defined by gimple statement S and
+   resets it to be non-flow based ones. */
+void
+auto_flow_sensitive::save_stmt (gimple *s)
+{
   ssa_op_iter it;
   tree def;
   FOR_EACH_SSA_TREE_OPERAND (def, s, it, SSA_OP_DEF)
@@ -1213,6 +1303,21 @@ auto_flow_sensitive::auto_flow_sensitive (gimple *s)
       storage.save_and_clear (def);
       stack.safe_push (std::make_pair (def, storage));
     }
+}
+
+/* Constructor for auto_flow_sensitive. Saves
+   off the ssa names' flow sensitive information
+   that was defined in the BB and
+   resets it to be non-flow based ones. */
+
+auto_flow_sensitive::auto_flow_sensitive (basic_block bb)
+{
+  if (!bb)
+    return;
+  gimple_stmt_iterator gsi;
+  gsi = gsi_start_nondebug_after_labels_bb (bb);
+  for (; !gsi_end_p (gsi); gsi_next_nondebug (&gsi))
+    save_stmt (*gsi);
 }
 
 /* Deconstructor, restores the flow sensitive information
@@ -1271,15 +1376,19 @@ match_simplify_replacement (basic_block cond_bb, basic_block middle_bb,
   if (operand_equal_for_phi_arg_p (arg0, arg1))
     return false;
 
+  if (!threeway_p || middle_bb == middle_bb_alt)
+    middle_bb_alt = nullptr;
+
   /* If the basic block only has a cheap preparation statement,
      allow it and move it once the transformation is done. */
-  if (!empty_bb_or_one_feeding_into_p (middle_bb, phi, stmt_to_move))
+  bbfeeding_info middle_bb_info = feeding_bb_info (middle_bb,
+						   phi, stmt_to_move);
+  if (middle_bb_info == invalid_bb)
     return false;
 
-  if (threeway_p
-      && middle_bb != middle_bb_alt
-      && !empty_bb_or_one_feeding_into_p (middle_bb_alt, phi,
-					  stmt_to_move_alt))
+  bbfeeding_info middle_bb_alt_info = feeding_bb_info (middle_bb_alt, phi,
+						       stmt_to_move_alt);
+  if (middle_bb_alt_info == invalid_bb)
     return false;
 
   /* Do not make conditional undefs unconditional.  */
@@ -1330,8 +1439,8 @@ match_simplify_replacement (basic_block cond_bb, basic_block middle_bb,
 
   tree type = TREE_TYPE (gimple_phi_result (phi));
   {
-    auto_flow_sensitive s1(stmt_to_move);
-    auto_flow_sensitive s_alt(stmt_to_move_alt);
+    auto_flow_sensitive s1(middle_bb);
+    auto_flow_sensitive s_alt(middle_bb_alt);
 
     result = gimple_simplify_phiopt (early_p, type, stmt,
 				     arg_true, arg_false,
@@ -1362,9 +1471,7 @@ match_simplify_replacement (basic_block cond_bb, basic_block middle_bb,
 	;
       else if (contains_hot_cold_predict (middle_bb))
 	return false;
-      else if (threeway_p
-	       && middle_bb != middle_bb_alt
-	       && contains_hot_cold_predict (middle_bb_alt))
+      else if (middle_bb_alt && contains_hot_cold_predict (middle_bb_alt))
 	return false;
     }
 
@@ -1375,7 +1482,7 @@ match_simplify_replacement (basic_block cond_bb, basic_block middle_bb,
 	 semantics (that's not IEEE max semantics).  */
       if (!HONOR_NANS (type) && !HONOR_SIGNED_ZEROS (type))
         return false;
-      if (stmt_to_move || stmt_to_move_alt)
+      if (middle_bb_info != empty_bb || middle_bb_alt_info != empty_bb)
 	return false;
       tree_code cmp = gimple_cond_code (stmt);
       if (cmp != LT_EXPR && cmp != LE_EXPR
@@ -1398,13 +1505,23 @@ match_simplify_replacement (basic_block cond_bb, basic_block middle_bb,
 				1);
     }
 
-  // Make sure the sequence does not reference both basic blocks.
-  if (threeway_p && middle_bb != middle_bb_alt
-      && !check_uses (seq, middle_bb, middle_bb_alt))
+  references_info ref_info = ref_none;
+  ref_info = check_uses (result, seq,
+			 middle_bb, stmt_to_move,
+			 middle_bb_alt, stmt_to_move_alt);
+
+  // Make sure the sequence does not reference either basic blocks.
+  // The sequence can't also reference both first statements if either blocks
+  // didn't have more than one statement in it (empty or one stmt).
+  if (ref_info == ref_both
+      || ref_info == ref_bb0
+      || ref_info == ref_bb1
+      || ((middle_bb_info != feeding_bb || middle_bb_alt_info != feeding_bb)
+	  && ref_info == ref_both_first_stmt))
     {
       if (dump_file && (dump_flags & TDF_FOLDING))
 	fprintf (dump_file, "rejected the phiopt match-simplify as it uses"
-		 "both conditional statements.\n");
+		 " both conditional statements.\n");
       gimple_seq_discard (seq);
       return false;
     }
@@ -1441,7 +1558,9 @@ match_simplify_replacement (basic_block cond_bb, basic_block middle_bb,
 
   /* If there was a statement to move, move it to right before
      the original conditional.  */
-  move_stmt (stmt_to_move, &gsi, exprs_maybe_dce);
+  if (ref_info == ref_both_first_stmt || ref_info == ref_bb0_first_stmt)
+    move_stmt (stmt_to_move, &gsi, exprs_maybe_dce);
+  if (ref_info == ref_both_first_stmt || ref_info == ref_bb1_first_stmt)
   move_stmt (stmt_to_move_alt, &gsi, exprs_maybe_dce);
 
   replace_phi_edge_with_variable (cond_bb, e1, phi, result, exprs_maybe_dce);

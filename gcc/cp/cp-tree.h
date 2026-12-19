@@ -6372,8 +6372,6 @@ extern bool comparing_contracts;
 
 /* In parser.cc.  */
 
-extern bool cp_preserve_using_decl;
-
 /* Nonzero if we are parsing an unevaluated operand: an operand to
    sizeof, typeof, or alignof.  This is a count since operands to
    sizeof can be nested.  */
@@ -8479,9 +8477,15 @@ extern int accessible_p				(tree, tree, bool);
 extern int accessible_in_template_p		(tree, tree);
 extern tree lookup_field			(tree, tree, int, bool);
 extern tree lookup_fnfields			(tree, tree, int, tsubst_flags_t);
-extern tree lookup_member			(tree, tree, int, bool,
+extern tree lookup_member			(tree, tree, int, LOOK_want,
 						 tsubst_flags_t,
-						 access_failure_info *afi = NULL);
+						 access_failure_info * = nullptr);
+inline tree lookup_member (tree b, tree n, int p, bool want_type,
+			   tsubst_flags_t c, access_failure_info *a = nullptr)
+{
+  LOOK_want want = want_type ? LOOK_want::TYPE : LOOK_want::NORMAL;
+  return lookup_member (b, n, p, want, c, a);
+}
 extern tree lookup_member_fuzzy			(tree, tree, bool);
 extern tree locate_field_accessor		(tree, tree, bool);
 extern int look_for_overrides			(tree, tree);
@@ -8884,7 +8888,8 @@ extern tree ovl_skip_hidden			(tree) ATTRIBUTE_PURE;
 extern void lookup_mark				(tree lookup, bool val);
 extern tree lookup_add				(tree fns, tree lookup);
 extern tree lookup_maybe_add			(tree fns, tree lookup,
-						 bool deduping);
+						 bool deduping,
+						 bool keep_using = false);
 extern int is_overloaded_fn			(tree) ATTRIBUTE_PURE;
 extern bool really_overloaded_fn		(tree) ATTRIBUTE_PURE;
 extern tree dependent_name			(tree);
@@ -9347,7 +9352,7 @@ extern void taking_address_of_imm_fn_error	(tree, tree,
 						 diagnostics::kind = diagnostics::kind::error);
 
 /* in name-lookup.cc */
-extern tree strip_using_decl                    (tree);
+extern tree strip_using_decl		 (tree, LOOK_want = LOOK_want::NORMAL);
 extern void diagnose_name_conflict		(tree, tree);
 extern bool dependent_local_decl_p		(tree);
 
@@ -9614,7 +9619,8 @@ extern bool metafunction_p (tree) ATTRIBUTE_PURE;
 extern tree direct_base_derived (tree) ATTRIBUTE_PURE;
 extern tree process_metafunction (const constexpr_ctx *, tree, tree,
 				  bool *, bool *, tree *);
-extern tree get_reflection (location_t, tree, reflect_kind = REFLECT_UNDEF);
+extern tree get_reflection (location_t, tree, reflect_kind = REFLECT_UNDEF,
+			    tsubst_flags_t = tf_warning_or_error);
 extern tree get_null_reflection () ATTRIBUTE_PURE;
 extern bool null_reflection_p (const_tree) ATTRIBUTE_PURE;
 extern void rewrite_null_reflection (tree &);

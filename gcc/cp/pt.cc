@@ -18593,7 +18593,10 @@ tsubst_qualified_id (tree qualified_id, tree args,
 					  LOOK_want::NORMAL, false);
 	}
       else
-	expr = lookup_qualified_name (scope, expr, LOOK_want::NORMAL, false);
+	{
+	  auto want = reflecting_p ? LOOK_want::KEEP_USING : LOOK_want::NORMAL;
+	  expr = lookup_qualified_name (scope, expr, want, false);
+	}
       if (TREE_CODE (TREE_CODE (expr) == TEMPLATE_DECL
 		     ? DECL_TEMPLATE_RESULT (expr) : expr) == TYPE_DECL
 	  /* For ^^T::X, we'll take both types and non-types.  */
@@ -23797,7 +23800,7 @@ tsubst_expr (tree t, tree args, tsubst_flags_t complain, tree in_decl)
 	    cp_unevaluated u;
 	    h = RECUR (h);
 	  }
-	RETURN (get_reflection (EXPR_LOCATION (t), h, kind));
+	RETURN (get_reflection (EXPR_LOCATION (t), h, kind, complain));
       }
 
     case SPLICE_EXPR:
@@ -28313,7 +28316,6 @@ most_specialized_partial_spec (tree target, tsubst_flags_t complain,
      get_partial_spec_bindings to be done in non-template context so that we'll
      fully resolve everything.  */
   processing_template_decl_sentinel ptds;
-
   tree list = NULL_TREE;
   for (tree t = specs; t; t = TREE_CHAIN (t))
     {
