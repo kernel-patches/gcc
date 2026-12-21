@@ -12026,6 +12026,10 @@ ix86_decompose_address (rtx addr, struct ix86_address *out)
   if (!base && index && scale == 1)
     base = index, base_reg = index_reg, index = index_reg = NULL_RTX;
 
+  /* Special case: encode reg+reg instead of reg*2.  */
+  if (!base && index && scale == 2)
+    base = index, base_reg = index_reg, scale = 1;
+
   /* Special case: %ebp cannot be encoded as a base without a displacement.
      Similarly %r13.  */
   if (!disp && base_reg
@@ -12043,10 +12047,6 @@ ix86_decompose_address (rtx addr, struct ix86_address *out)
       && base_reg && !index_reg && !disp
       && REGNO (base_reg) == SI_REG)
     disp = const0_rtx;
-
-  /* Special case: encode reg+reg instead of reg*2.  */
-  if (!base && index && scale == 2)
-    base = index, base_reg = index_reg, scale = 1;
 
   /* Special case: scaling cannot be encoded without base or displacement.  */
   if (!base && !disp && index && scale != 1)
@@ -12381,9 +12381,14 @@ legitimate_pic_operand_p (rtx x)
 	  case UNSPEC_PLTOFF:
 	    return TARGET_64BIT;
 	  case UNSPEC_TPOFF:
+	  case UNSPEC_NTPOFF:
 	    x = XVECEXP (inner, 0, 0);
 	    return (SYMBOL_REF_P (x)
 		    && SYMBOL_REF_TLS_MODEL (x) == TLS_MODEL_LOCAL_EXEC);
+	  case UNSPEC_DTPOFF:
+	    x = XVECEXP (inner, 0, 0);
+	    return (SYMBOL_REF_P (x)
+		    && SYMBOL_REF_TLS_MODEL (x) == TLS_MODEL_LOCAL_DYNAMIC);
 	  case UNSPEC_SECREL32:
 	    x = XVECEXP (inner, 0, 0);
 	    return SYMBOL_REF_P (x);
@@ -12878,6 +12883,11 @@ ix86_legitimate_address_p (machine_mode, rtx addr, bool strict,
 		      && XINT (XEXP (XEXP (disp, 0), 0), 1) != UNSPEC_NTPOFF
 		      && XINT (XEXP (XEXP (disp, 0), 0), 1) != UNSPEC_SECREL32))
 		/* Non-constant pic memory reference.  */
+		return false;
+
+	      /* Displacement is out of range.  */
+	      HOST_WIDE_INT offset = INTVAL (XEXP (XEXP (disp, 0), 1));
+	      if (trunc_int_for_mode (offset, SImode) != offset)
 		return false;
 	    }
 	  else if ((!TARGET_MACHO || flag_pic)
