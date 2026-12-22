@@ -644,6 +644,207 @@ struct gimple_mult : public gimple_insn_based_function
   }
 };
 
+/* `vmulx` intrinsics.  The lane and by-scalar forms duplicate the selected
+   value and multiply by that, which combine then matches as the indexed
+   instruction.  */
+template <arith_kind kind>
+class gimple_fmulx : public gimple_insn_based_function
+{
+  insn_code code_for (function_expander &, machine_mode mode) const override
+  {
+    return code_for_aarch64_fmulx (mode);
+  }
+
+  /* Return the value of VAL if it is a floating-point constant or a vector
+     splat of one (otherwise return null).  */
+  static const real_value *constant_value (tree val)
+  {
+    if (VECTOR_TYPE_P (TREE_TYPE (val)))
+      val = ssa_uniform_vector_p (val);
+    return val && TREE_CODE (val) == REAL_CST ? TREE_REAL_CST_PTR (val)
+					      : nullptr;
+  }
+
+  /* Return a constant of type TYPE with every element equal to VAL.  */
+  static tree build_real_splat (tree type, const real_value &val)
+  {
+    return VECTOR_TYPE_P (type)
+	     ? build_vec_dup (type, build_real (TREE_TYPE (type), val))
+	     : build_real (type, val);
+  }
+
+  /* Return A * B.  One-element vector modes have no multiplication pattern
+     and vector lowering has already run by the time some calls are folded,
+     so calculate those on the element type.  */
+  static tree build_multiply (gimple_folder &f, tree a, tree b)
+  {
+    auto type = TREE_TYPE (a);
+    if (!one_element_vector_type_p (type))
+      return fold_build2 (MULT_EXPR, type, a, b);
+
+    auto elt_type = TREE_TYPE (type);
+    auto res = fold_build2 (MULT_EXPR, elt_type,
+			    f.force_val (build_cast (elt_type, a)),
+			    f.force_val (build_cast (elt_type, b)));
+    return build_vec_dup (type, f.force_val (res));
+  }
+
+public:
+  constexpr gimple_fmulx () : gimple_insn_based_function (0) {}
+
+  /* FMULX is a multiplication except that a zero times an infinity gives 2.0
+     with the sign of the product, so a call with a constant operand can be
+     folded to a plain multiplication unless that operand is a zero or an
+     infinity.  */
+  gimple *fold (gimple_folder &f) const override
+  {
+    if (kind != arith_kind::normal)
+      return nullptr;
+
+    auto a = gimple_call_arg (f.call, 0);
+    auto b = gimple_call_arg (f.call, 1);
+    auto a_val = constant_value (a);
+    auto b_val = constant_value (b);
+
+    if (a_val && b_val)
+      {
+	auto zero = a_val;
+	auto other = b_val;
+	if (real_equal (b_val, &dconst0))
+	  std::swap (zero, other);
+	if (real_equal (zero, &dconst0) && real_isinf (other))
+	  {
+	    /* This case raises no floating-point exception, so it does not
+	       need an optimization barrier.  */
+	    real_value res = dconst2;
+	    res.sign = zero->sign ^ other->sign;
+	    return gimple_build_assign (f.lhs (),
+					build_real_splat (TREE_TYPE (a), res));
+	  }
+	return this->maybe_optimization_barrier (f, build_multiply (f, a, b));
+      }
+
+    if (auto cst = a_val ? a_val : b_val)
+      if (!real_equal (cst, &dconst0) && !real_isinf (cst))
+	return this->maybe_optimization_barrier (f, build_multiply (f, a, b));
+
+    return nullptr;
+  }
+
+  rtx expand (function_expander &e) const override
+  {
+    if (kind == arith_kind::normal)
+      return gimple_insn_based_function::expand (e);
+
+    /* The instruction has no form for one-element vectors, so such arguments
+       and results are handled as scalars.  */
+    auto ret_mode = e.result_mode ();
+    auto mode = known_eq (GET_MODE_NUNITS (ret_mode), 1U)
+		  ? GET_MODE_INNER (ret_mode)
+		  : ret_mode;
+
+    if (e.arg_mode (0) != mode)
+      e.args[0] = force_lowpart_subreg (mode, e.args[0], e.arg_mode (0));
+
+    if (kind == arith_kind::lane)
+      {
+	auto vec_mode = e.arg_mode (1);
+	auto elt_mode = GET_MODE_INNER (vec_mode);
+	if (known_eq (GET_MODE_NUNITS (vec_mode), 1U))
+	  e.args[1] = force_lowpart_subreg (elt_mode, e.args[1], vec_mode);
+	else
+	  {
+	    /* The argument can be a constant or a MEM, but the extraction
+	       needs a register.  */
+	    auto vec = force_reg (vec_mode, e.args[1]);
+	    auto index = aarch64_endian_lane_rtx (vec_mode,
+						  INTVAL (e.args[2]));
+	    auto elt = gen_reg_rtx (elt_mode);
+	    emit_insn (gen_aarch64_get_lane (vec_mode, elt, vec, index));
+	    e.args[1] = elt;
+	  }
+	e.args.pop ();
+      }
+
+    /* Both the lane and the by-scalar forms multiply by a duplicate of a
+       single value.  */
+    if (VECTOR_MODE_P (mode))
+      e.args[1] = force_reg (mode, expand_vector_broadcast (mode, e.args[1]));
+    else if (GET_MODE (e.args[1]) != mode)
+      e.args[1] = force_lowpart_subreg (mode, e.args[1], GET_MODE (e.args[1]));
+
+    auto res = e.use_exact_insn (code_for_aarch64_fmulx (mode));
+    return mode == ret_mode ? res : force_lowpart_subreg (ret_mode, res, mode);
+  }
+};
+
+/* Dot product intrinsics.  */
+template <arith_kind kind = arith_kind::normal>
+class gimple_dot : public gimple_function_base
+{
+  /* Used for the mixed-sign forms.  */
+  int m_unspec;
+
+  int unspec_for (function_expander &e) const
+  {
+    if (m_unspec != UNSPEC_NONE)
+      return m_unspec;
+    if (FLOAT_MODE_P (GET_MODE_INNER (e.result_mode ())))
+      return UNSPEC_FDOT;
+    return e.type_suffix (0).unsigned_p ? UNSPEC_UDOT : UNSPEC_SDOT;
+  }
+
+  /* Return the indexed instruction whose second multiplicand has mode
+     LANE_MODE.  */
+  insn_code code_for_lane (int unspec, machine_mode mode,
+			   machine_mode lane_mode) const
+  {
+    if (unspec == UNSPEC_USDOT || unspec == UNSPEC_SUDOT)
+      return code_for_aarch64_dot_lane (unspec, lane_mode, mode);
+
+    if (unspec == UNSPEC_FDOT)
+      return code_for_sdot_lane (lane_mode, mode);
+
+    return known_eq (GET_MODE_SIZE (lane_mode), 8U)
+	     ? code_for_aarch64_dot_lane (unspec, mode)
+	     : code_for_aarch64_dot_laneq (unspec, mode);
+  }
+
+public:
+  constexpr gimple_dot (int unspec = UNSPEC_NONE) : m_unspec (unspec) {}
+
+  gimple *fold (gimple_folder &) const override { return nullptr; }
+
+  rtx expand (function_expander &e) const override
+  {
+    auto unspec = unspec_for (e);
+
+    if (kind != arith_kind::lane)
+      {
+	e.rotate_inputs_left (0, 3);
+	auto optab = unspec == UNSPEC_UDOT    ? udot_prod_optab
+		     : unspec == UNSPEC_USDOT ? usdot_prod_optab
+					      : sdot_prod_optab;
+	return e.use_exact_insn (convert_optab_handler (optab, e.result_mode (),
+							GET_MODE (e.args[0])));
+      }
+
+    /* The index counts groups of four bytes in architectural order, whereas
+       the patterns take a GCC vector lane number and convert it back when
+       printing the instruction.  The signed and unsigned patterns do that
+       conversion over the elements of the indexed vector rather than over
+       the groups, so follow suit here.  */
+    auto lane_mode = GET_MODE (e.args[2]);
+    auto count = unspec == UNSPEC_SDOT || unspec == UNSPEC_UDOT
+		   ? GET_MODE_NUNITS (lane_mode).to_constant ()
+		   : GET_MODE_SIZE (lane_mode).to_constant () / 4;
+    e.args[3] = gen_int_mode (ENDIAN_LANE_N (count, INTVAL (e.args[3])),
+			      SImode);
+    return e.use_exact_insn (code_for_lane (unspec, e.result_mode (),
+					    lane_mode));
+  }
+};
+
 struct gimple_create : public gimple_function_base
 {
   gimple *fold (gimple_folder &f) const override
@@ -2206,13 +2407,27 @@ struct gimple_abs_diff : public gimple_function_base
   }
 };
 
-/* FP16 matrix-multiply accumulate (widening and non-widening).  */
+/* Matrix-multiply accumulate: the FP16 forms (widening and non-widening) and
+   the 8-bit integer ones, which are a different instruction whose unspec also
+   carries the signedness of each input.  */
+template <int unspec = UNSPEC_NONE>
 class vmmlaq_impl : public function_base
 {
 public:
   rtx expand (function_expander &e) const override
   {
-    return e.use_exact_insn (code_for_aarch64_fmmlaq (e.result_mode ()));
+    if (unspec != UNSPEC_NONE)
+      return e.use_exact_insn (code_for_aarch64_simd_mmlav16qi (unspec));
+
+    auto mode = e.result_mode ();
+    if (mode == E_V4SImode)
+      {
+	auto sign
+	  = e.type_suffix (0).unsigned_p ? UNSPEC_UMATMUL : UNSPEC_SMATMUL;
+	return e.use_exact_insn (code_for_aarch64_simd_mmlav16qi (sign));
+      }
+
+    return e.use_exact_insn (code_for_aarch64_fmmlaq (mode));
   }
 };
 
@@ -3378,6 +3593,30 @@ NEON_FUNCTION (vrndn, vrndnq, vrndns, gimple_ifn, (IFN_ROUNDEVEN))
 NEON_FUNCTION (vrndp, vrndpq,         gimple_ifn, (IFN_CEIL))
 NEON_FUNCTION (vrndx, vrndxq,         gimple_ifn, (IFN_RINT))
 
+// Dot product
+NEON_FUNCTION (vdot,   vdotq,   gimple_dot<>,)
+NEON_FUNCTION (vusdot, vusdotq, gimple_dot<>, (UNSPEC_USDOT))
+NEON_FUNCTION (vdot_lane,   vdot_laneq,   vdotq_lane,   vdotq_laneq,   gimple_dot<arith_kind::lane>,)
+NEON_FUNCTION (vusdot_lane, vusdot_laneq, vusdotq_lane, vusdotq_laneq, gimple_dot<arith_kind::lane>, (UNSPEC_USDOT))
+NEON_FUNCTION (vsudot_lane, vsudot_laneq, vsudotq_lane, vsudotq_laneq, gimple_dot<arith_kind::lane>, (UNSPEC_SUDOT))
+
+// Multiply extended
+NEON_FUNCTION (vmulx, vmulxq, vmulxs, vmulxd, gimple_fmulx<arith_kind::normal>,)
+NEON_FUNCTION (vmulx_lane,  vmulx_laneq,  vmulxq_lane, vmulxq_laneq,
+	       vmulxs_lane, vmulxs_laneq, vmulxd_lane, vmulxd_laneq,
+	       vmulxh_lane, vmulxh_laneq, gimple_fmulx<arith_kind::lane>,)
+NEON_FUNCTION (vmulx_n, vmulxq_n, gimple_fmulx<arith_kind::dup>,)
+
+// Rounding to an integer that is representable in 32 or 64 bits
+NEON_FUNCTION (vrnd32z, vrnd32zq, gimple_unspec_based_function,
+	       (code_for_aarch64, UNSPEC_FRINT32Z, UNSPEC_FRINT32Z))
+NEON_FUNCTION (vrnd32x, vrnd32xq, gimple_unspec_based_function,
+	       (code_for_aarch64, UNSPEC_FRINT32X, UNSPEC_FRINT32X))
+NEON_FUNCTION (vrnd64z, vrnd64zq, gimple_unspec_based_function,
+	       (code_for_aarch64, UNSPEC_FRINT64Z, UNSPEC_FRINT64Z))
+NEON_FUNCTION (vrnd64x, vrnd64xq, gimple_unspec_based_function,
+	       (code_for_aarch64, UNSPEC_FRINT64X, UNSPEC_FRINT64X))
+
 // Complex number arithmetic
 NEON_FUNCTION (vcadd_rot90, vcaddq_rot90, gimple_unspec_based_function,
 	       (code_for_aarch64_fcadd, UNSPEC_FCADD90, UNSPEC_FCADD90))
@@ -3633,7 +3872,8 @@ NEON_FUNCTION (vsm4eq,    gimple_exact_insn<CODE_FOR_aarch64_sm4eqv4si>,)
 NEON_FUNCTION (vsm4ekeyq, gimple_exact_insn<CODE_FOR_aarch64_sm4ekeyqv4si>,)
 
 // FP16 matrix-multiply accumulate
-NEON_FUNCTION (vmmlaq,  vmmlaq_impl,)
+NEON_FUNCTION (vmmlaq,   vmmlaq_impl<>,)
+NEON_FUNCTION (vusmmlaq, vmmlaq_impl<UNSPEC_USMATMUL>,)
 
 // Conversions
 NEON_FUNCTION (vcvt, vcvtq, gimple_cvt, (neon_cvt_kind::cvt))

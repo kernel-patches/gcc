@@ -286,6 +286,35 @@ struct perm_cost_info {
   unsigned ninputs;
 };
 
+/* A HSSR region, which is a group of HSSR loads which produce a mask and an
+   IV increment for the number of loaded elements.  All parents of the loads
+   then should be goverened by masks from this region, or subsequent (smaller)
+   regions.  */
+struct hssr_region {
+  hssr_region () = default;
+
+  /* The HSSR loads that create the mask that defines this region.  */
+  vec<slp_tree> loads;
+
+  /* Where the HSSR and the fixup code for this region read should be
+     inserted.  */
+  gimple* hssr_read_point;
+
+  /* The SSA node to store how much IV's should be incremented by.  */
+  tree num_iter;
+
+  /* The SSA node for the mask of elements not processed by this vectorized
+     iteration that will need to be re-processed.  */
+  tree next_iter_mask;
+
+  /* The SSA nodes for the masks that operations in this region will use.  */
+  vec<vec<tree>> controls;
+
+  /* The index of the region before this one, or 0 if this is the first
+     region.  */
+  unsigned prev_region;
+};
+
 /* Analysis data from vectorizable_load and vectorizable_store for
    load_vec_info_type and store_vec_info_type.  */
 struct vect_load_store_data : vect_data {
@@ -297,6 +326,7 @@ struct vect_load_store_data : vect_data {
   dr_alignment_support alignment_support_scheme;
   int misalignment;
   internal_fn lanes_ifn; // VMAT_LOAD_STORE_LANES
+  internal_fn hssr_ifn;
   poly_int64 poffset;
   union {
       internal_fn ifn;	// VMAT_GATHER_SCATTER_IFN
@@ -328,6 +358,10 @@ struct vect_load_store_data : vect_data {
   /* Whether the gather offset is the same for all lanes of each vector,
      so a scalar load plus broadcast can replace the gather.  */
   bool gs_offset_uniform_p; // VMAT_GATHER_SCATTER_EMULATED
+
+  /* If this is a hssr load, then the region that the resultant
+     mask will define.  0 for does not define a region.  */
+  unsigned defines_region;
 };
 
 /* Analysis data from vectorizable_slp_permutation.  */
@@ -459,6 +493,14 @@ struct _slp_tree {
   /* Linked list of nodes to release when we free the slp_tree_pool.  */
   slp_tree next_node;
   slp_tree prev_node;
+
+  /* The hssr region this node is goverened by and gets it's mask from.
+     Will be 0 if there is no hssr region governing this node and it should use
+     the loop masks.  */
+  unsigned hssr_region;
+  /* If this HSSR node needs to have an accurate HSSR mask, or can make do with
+     a possibly inaccurate superset mask.  */
+  bool hssr_mask_needed;
 };
 
 /* The enum describes the type of operations that an SLP instance
@@ -504,6 +546,18 @@ public:
   /* The type of operation the SLP instance is performing.  */
   slp_instance_kind kind;
 
+  /* The hssr region defining the mask for the result of the SLP instance.  0
+     if the instances result is not governed by an HSSR region.
+
+     Note that the governing region for the HSSR region does _not_ need to be
+     the same at the root node of the HSSR region, as the result node may occur
+     in other instances and therefor may occur first in other HSSR regions.
+
+     However, the HSSR region for the instance will necessarily be a later
+     region that the HSSR region for the node, and so is always the same mask
+     or smaller.  */
+  unsigned hssr_region;
+
   dump_user_location_t location () const;
 } *slp_instance;
 
@@ -514,6 +568,7 @@ public:
 #define SLP_INSTANCE_ROOT_STMTS(S)               (S)->root_stmts
 #define SLP_INSTANCE_REMAIN_DEFS(S)              (S)->remain_defs
 #define SLP_INSTANCE_KIND(S)                     (S)->kind
+#define SLP_INSTANCE_HSSR_REGION(S)		 (S)->hssr_region
 
 #define SLP_TREE_CHILDREN(S)                     (S)->children
 #define SLP_TREE_SCALAR_STMTS(S)                 (S)->stmts
@@ -533,6 +588,8 @@ public:
 #define SLP_TREE_GS_BASE(S)			 (S)->gs_base
 #define SLP_TREE_REDUC_IDX(S)			 (S)->cycle_info.reduc_idx
 #define SLP_TREE_PERMUTE_P(S)			 ((S)->code == VEC_PERM_EXPR)
+#define SLP_TREE_HSSR_REGION(S)			 (S)->hssr_region
+#define SLP_TREE_HSSR_MASK_NEEDED(S)		 (S)->hssr_mask_needed
 
 inline vect_memory_access_type
 SLP_TREE_MEMORY_ACCESS_TYPE (slp_tree node)
@@ -795,6 +852,12 @@ struct rgroup_controls {
   /* In case of len_load and len_store with a bias there is only one
      rgroup.  This holds the adjusted loop length for the this rgroup.  */
   tree bias_adjusted_ctrl;
+
+  /* Is this mask actually required for masked operations.
+
+     This can be false when type is set if the masks are used temporarily
+     for permutations when creating other required masks.  */
+  bool required;
 };
 
 struct vec_masks
@@ -813,6 +876,9 @@ struct vec_masks
      lanes in a partial tail vector to allow a compatible mask to be located in
      rgc_vec.  */
   poly_uint64 max_nunits = 0;
+
+  /* The HSSR regions (if using HSSR).  */
+  auto_vec<hssr_region> region_vec;
 };
 
 typedef auto_vec<rgroup_controls> vec_lens;
@@ -1220,6 +1286,15 @@ public:
   /* Records whether we must use niter masking for correctness reasons.  */
   bool must_use_partial_vectors_p;
 
+  /* It is worth even attempting HSSR vectorization?  */
+  bool could_use_hssr_p;
+  /* Is this loop using HSSR vectorization?  */
+  bool using_hssr_p;
+
+  /* Should this loop use HSSR vectorization for its versioned unaligned
+     fallback loop.  */
+  bool use_hssr_unaligned_version_p;
+
   /* True if we've decided to use partially-populated vectors, so that
      the vector loop can handle fewer than VF scalars.  */
   bool using_partial_vectors_p;
@@ -1389,6 +1464,10 @@ public:
 #define LOOP_VINFO_CAN_USE_PARTIAL_VECTORS_P(L) (L)->can_use_partial_vectors_p
 #define LOOP_VINFO_MUST_USE_PARTIAL_VECTORS_P(L) (L)->must_use_partial_vectors_p
 #define LOOP_VINFO_USING_PARTIAL_VECTORS_P(L) (L)->using_partial_vectors_p
+#define LOOP_VINFO_COULD_USE_HSSR_P(L) (L)->could_use_hssr_p
+#define LOOP_VINFO_USING_HSSR_P(L) (L)->using_hssr_p
+#define LOOP_VINFO_USE_HSSR_UNALIGNED_VERSION_P(L) \
+  (L)->use_hssr_unaligned_version_p
 #define LOOP_VINFO_USING_DECREMENTING_IV_P(L) (L)->using_decrementing_iv_p
 #define LOOP_VINFO_USING_SELECT_VL_P(L) (L)->using_select_vl_p
 #define LOOP_VINFO_ALLOW_MUTUAL_ALIGNMENT(L) (L)->allow_mutual_alignment
@@ -1396,7 +1475,7 @@ public:
 #define LOOP_VINFO_VECT_FACTOR(L)          (L)->vectorization_factor
 #define LOOP_VINFO_IV_INCREMENT(L)         (L)->iv_increment
 #define LOOP_VINFO_IV_INCREMENT_INVARIANT_P(L) \
-  (!LOOP_VINFO_USING_SELECT_VL_P (L))
+  (!LOOP_VINFO_USING_SELECT_VL_P (L) && !LOOP_VINFO_USING_HSSR_P (L))
 #define LOOP_VINFO_MAX_VECT_FACTOR(L)      (L)->max_vectorization_factor
 #define LOOP_VINFO_MASKS(L)                (L)->masks
 #define LOOP_VINFO_LENS(L)                 (L)->lens
@@ -1502,6 +1581,15 @@ vect_need_early_break_cond_p (loop_vec_info loop_vinfo)
   ((L)->versioning_for_profitability)
 #define LOOP_REQUIRES_VERSIONING(L)			\
   (LOOP_REQUIRES_VERSIONING_FOR_ALIGNMENT (L)		\
+   || LOOP_REQUIRES_VERSIONING_FOR_SPEC_READ (L)	\
+   || LOOP_REQUIRES_VERSIONING_FOR_ALIAS (L)		\
+   || LOOP_REQUIRES_VERSIONING_FOR_NITERS (L)		\
+   || LOOP_REQUIRES_VERSIONING_FOR_SIMD_IF_COND (L)	\
+   || LOOP_REQUIRES_VERSIONING_FOR_PROFITABILITY (L))
+
+#define LOOP_REQUIRES_VERSIONING_WITHOUT_HSSR(L)	\
+  ((LOOP_REQUIRES_VERSIONING_FOR_ALIGNMENT (L)		\
+    && !LOOP_VINFO_USE_HSSR_UNALIGNED_VERSION_P (L))	\
    || LOOP_REQUIRES_VERSIONING_FOR_SPEC_READ (L)	\
    || LOOP_REQUIRES_VERSIONING_FOR_ALIAS (L)		\
    || LOOP_REQUIRES_VERSIONING_FOR_NITERS (L)		\
@@ -2251,7 +2339,7 @@ add_stmt_cost (vector_costs *costs, int count, enum vect_cost_for_stmt kind,
 	       enum vect_cost_model_location where)
 {
   gcc_assert (kind == cond_branch_taken || kind == cond_branch_not_taken
-	      || kind == scalar_stmt);
+	      || kind == scalar_stmt || kind == hssr_read);
   return add_stmt_cost (costs, count, kind, NULL, NULL, NULL_TREE, 0, where);
 }
 
@@ -2716,7 +2804,9 @@ class loop *slpeel_tree_duplicate_loop_to_edge_cfg (class loop *, edge,
 						    bool = false, bool = false,
 						    bool = true,
 						    hash_map<tree, tree> * = nullptr);
-class loop *vect_loop_versioning (loop_vec_info, gimple *);
+class loop *vect_loop_versioning (loop_vec_info, gimple *, bool);
+extern bool vect_can_add_hssr_controls_p (loop_vec_info);
+extern void vect_add_hssr_fixup_controls (loop_vec_info);
 extern class loop *vect_do_peeling (loop_vec_info, tree, tree,
 				    tree *, tree *, tree *, int, bool, bool,
 				    tree *);
@@ -2726,7 +2816,6 @@ extern dump_user_location_t find_loop_location (class loop *);
 extern bool vect_can_advance_ivs_p (loop_vec_info);
 extern void vect_update_inits_of_drs (loop_vec_info, tree, tree_code);
 extern edge vec_init_loop_exit_info (class loop *);
-extern void vect_iv_increment_position (edge, gimple_stmt_iterator *, bool *);
 extern void adjust_phi_and_debug_stmts (gimple *, edge, tree);
 extern bool iv_phi_p (stmt_vec_info);
 
@@ -2906,23 +2995,31 @@ extern bool check_reduction_path (dump_user_location_t, loop_p, gphi *, tree,
 extern bool needs_fold_left_reduction_p (tree, code_helper);
 /* Drive for loop analysis stage.  */
 extern opt_loop_vec_info vect_analyze_loop (class loop *, gimple *,
-					    vec_info_shared *);
+					    vec_info_shared *, bool);
 extern tree vect_build_loop_niters (loop_vec_info, bool * = NULL);
 extern void vect_gen_vector_loop_niters (loop_vec_info, tree, tree *,
 					 tree *, bool);
-extern tree vect_get_loop_iv_increment (loop_vec_info);
-extern void vect_force_iv_increment_to_gimple (loop_vec_info, tree&);
+extern tree vect_get_loop_iv_increment (loop_vec_info, bool = true);
+extern void vect_force_iv_increment_to_gimple (loop_vec_info, tree &);
 extern tree vect_halve_mask_nunits (tree, machine_mode);
 extern tree vect_double_mask_nunits (tree, machine_mode);
 extern void vect_record_mask (vec_info *, unsigned int, tree, tree,
 			      unsigned int = 0);
 extern tree vect_get_mask (vec_info *, gimple_stmt_iterator *, unsigned int,
-			   tree, unsigned int, unsigned int = 0);
+			   tree, unsigned int, unsigned int = 0,
+			   unsigned int = 0);
+extern hssr_region *vect_get_hssr_region (loop_vec_info, unsigned);
 extern void vect_record_len (vec_info *, unsigned int, tree, unsigned int,
 			     unsigned int = 0);
 extern tree vect_get_len (vec_info *, gimple_stmt_iterator *, unsigned int,
 			  tree, unsigned int, unsigned int, bool,
 			  unsigned int = 0);
+extern bool vect_early_break_index_based_p (tree);
+extern bool vect_can_build_early_break_index_p (tree);
+extern tree vect_build_len_mask_reduction (loop_vec_info, gimple_seq *,
+					  internal_fn, tree,
+					  unsigned int, unsigned int);
+extern tree vect_build_early_break_index (loop_vec_info, gimple_seq *, tree);
 extern tree vect_gen_loop_len_mask (loop_vec_info, gimple_stmt_iterator *,
 				    gimple_stmt_iterator *, unsigned int, tree,
 				    tree, unsigned int, unsigned int);
@@ -2931,8 +3028,40 @@ extern gimple_seq vect_gen_len (tree, tree, tree, tree);
 extern vect_reduc_info info_for_reduction (loop_vec_info, slp_tree);
 extern bool reduction_fn_for_scalar_code (code_helper, internal_fn *);
 extern unsigned vect_min_prec_for_max_niters (loop_vec_info, unsigned int);
+/* For mapping simduid to vectorization factor.  */
+
+class simduid_to_vf : public free_ptr_hash<simduid_to_vf>
+{
+public:
+  unsigned int simduid;
+  poly_uint64 vf;
+
+  /* hash_table support.  */
+  static inline hashval_t hash (const simduid_to_vf *);
+  static inline int equal (const simduid_to_vf *, const simduid_to_vf *);
+};
+
+inline hashval_t
+simduid_to_vf::hash (const simduid_to_vf *p)
+{
+  return p->simduid;
+}
+
+inline int
+simduid_to_vf::equal (const simduid_to_vf *p1, const simduid_to_vf *p2)
+{
+  return p1->simduid == p2->simduid;
+}
+
 /* Drive for loop transformation stage.  */
-extern class loop *vect_transform_loop (loop_vec_info, gimple *);
+extern class loop *vect_transform_loop (loop_vec_info, gimple *,
+					 hash_table<simduid_to_vf> *&,
+					 unsigned *);
+
+extern unsigned
+try_vectorize_loop_1 (hash_table<simduid_to_vf> *&, unsigned *, loop_p,
+		      gimple *, gimple *, bool, function *);
+
 struct vect_loop_form_info
 {
   tree number_of_iterations;

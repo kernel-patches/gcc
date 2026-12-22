@@ -222,7 +222,8 @@ private:
     unsigned int regno;
 
     // The offset of the first allocno (and thus this group) from the start
-    // of color_rep.
+    // of color_rep, measured in allocnos of color_rep.  Multiply by
+    // color_rep's stride to get an offset in FPRs.
     unsigned int color_rep_offset : 8;
 
     // The number of allocnos in the group, and thus the number of FPRs
@@ -2533,6 +2534,8 @@ early_ra::set_single_color_rep (allocno_info *allocno, allocno_group_info *rep,
   unsigned int factor = group->stride / rep->stride;
   gcc_checking_assert (rep_offset >= allocno->offset * factor);
   group->color_rep_offset = rep_offset - allocno->offset * factor;
+  gcc_checking_assert (group->color_rep_offset + (group->size - 1) * factor
+		       < rep->size);
   merge_fpr_info (rep, group, group->color_rep_offset);
 }
 
@@ -2747,9 +2750,12 @@ early_ra::form_chains ()
     {
       // Record conflicts with direct uses for FPR hard registers.
       auto *group1 = allocno1->group ();
-      for (unsigned int fpr = allocno1->offset; fpr < 32; ++fpr)
+      // ALLOCNO1 is allocated FPR_OFFSET registers after the start of the
+      // group, so it can only conflict with starts that are that far back.
+      unsigned int fpr_offset = allocno1->offset * group1->stride;
+      for (unsigned int fpr = fpr_offset; fpr < 32; ++fpr)
 	if (fpr_conflicts_with_allocno_p (fpr, allocno1))
-	  group1->fpr_candidates &= ~(1U << (fpr - allocno1->offset));
+	  group1->fpr_candidates &= ~(1U << (fpr - fpr_offset));
 
       // Record conflicts due to partially call-clobbered registers.
       // (Full clobbers are handled by the previous loop.)
@@ -2758,7 +2764,7 @@ early_ra::form_chains ()
 			     allocno1->end_point))
 	  {
 	    auto fprs = partial_fpr_clobbers (abi_id, group1->fpr_size);
-	    group1->fpr_candidates &= ~fprs >> allocno1->offset;
+	    group1->fpr_candidates &= ~fprs >> fpr_offset;
 	  }
       if (allocno1->is_shared ())
 	{
@@ -2850,7 +2856,7 @@ early_ra::form_chains ()
 	  while (ai != INVALID_ALLOCNO)
 	    {
 	      allocno = m_allocnos[ai];
-	      set_single_color_rep (allocno, rep, i * rep->stride);
+	      set_single_color_rep (allocno, rep, i);
 	      ai = allocno->chain_next;
 	    }
 	}
@@ -2942,7 +2948,8 @@ early_ra::process_copies ()
     {
       auto *allocno = m_allocnos[copy.allocno];
       auto *group = allocno->group ();
-      auto offset = group->color_rep_offset + allocno->offset;
+      auto offset = (group->color_rep_offset * group->color_rep ()->stride
+		     + allocno->offset * group->stride);
       if (offset > copy.fpr)
 	continue;
 
@@ -2989,29 +2996,39 @@ early_ra::allocate_colors ()
   sorted_colors.qsort (cmp_allocation_order);
 
   for (unsigned int i = 0; i < 32; ++i)
-    if (!crtl->abi->clobbers_full_reg_p (V0_REGNUM + i))
-      m_call_preserved_fprs |= 1U << i;
+    {
+      if (!crtl->abi->clobbers_full_reg_p (V0_REGNUM + i))
+	m_call_preserved_fprs |= 1U << i;
+      // Fixed registers are never available for allocation.
+      if (fixed_regs[V0_REGNUM + i])
+	m_allocated_fprs |= 1U << i;
+    }
 
   for (auto *color : sorted_colors)
     {
-      unsigned int candidates = color->group->fpr_candidates;
-      for (unsigned int i = 0; i < color->group->size; ++i)
-	candidates &= ~(m_allocated_fprs >> i);
+      auto *group = color->group;
+      // The color's FPRs are STRIDE registers apart, so the last one is
+      // LAST_OFFSET registers after the first.
+      unsigned int last_offset = (group->size - 1) * group->stride;
+      unsigned int candidates = group->fpr_candidates;
+      for (unsigned int i = 0; i < group->size; ++i)
+	candidates &= ~(m_allocated_fprs >> (i * group->stride));
       unsigned int best = INVALID_REGNUM;
       int best_weight = 0;
       unsigned int best_recency = 0;
-      for (unsigned int fpr = 0; fpr <= 32U - color->group->size; ++fpr)
+      for (unsigned int fpr = 0; fpr + last_offset < 32; ++fpr)
 	{
 	  if ((candidates & (1U << fpr)) == 0)
 	    continue;
 	  int weight = color->fpr_preferences[fpr];
 	  unsigned int recency = 0;
 	  // Account for registers that the current function must preserve.
-	  for (unsigned int i = 0; i < color->group->size; ++i)
+	  for (unsigned int i = 0; i < group->size; ++i)
 	    {
-	      if (m_call_preserved_fprs & (1U << (fpr + i)))
+	      unsigned int reg = fpr + i * group->stride;
+	      if (m_call_preserved_fprs & (1U << reg))
 		weight -= 1;
-	      recency = MAX (recency, m_fpr_recency[fpr + i]);
+	      recency = MAX (recency, m_fpr_recency[reg]);
 	    }
 	  // Prefer higher-numbered registers in the event of a tie.
 	  // This should tend to keep lower-numbered registers free
@@ -3037,14 +3054,16 @@ early_ra::allocate_colors ()
       color->hard_regno = best + V0_REGNUM;
       if (dump_file && (dump_flags & TDF_DETAILS))
 	fprintf (dump_file, "  Allocating [v%d:v%d] to color %d\n",
-		 best, best + color->group->size - 1, color->id);
-      // Mark the COLOR's FPRs as allocated.  A full-width color can have
-      // size == 32, so shift a wide enough value: "1U << 32" is undefined,
-      // as is "1UL << 32" on hosts with 32-bit long.  unsigned long long is
-      // at least 64 bits everywhere.  best + size <= 32 (from the candidate
-      // search) keeps the result within the 32-bit mask.
-      gcc_assert (best + color->group->size <= 32);
-      m_allocated_fprs |= ((1ULL << color->group->size) - 1) << best;
+		 best, best + last_offset, color->id);
+      // Mark the COLOR's FPRs as allocated.  The candidate search ensures
+      // that all of them are free and below V32.
+      for (unsigned int i = 0; i < group->size; ++i)
+	{
+	  unsigned int reg = best + i * group->stride;
+	  gcc_assert (reg < 32);
+	  gcc_checking_assert (!(m_allocated_fprs & (1U << reg)));
+	  m_allocated_fprs |= 1U << reg;
+	}
     }
 }
 
@@ -3216,7 +3235,7 @@ early_ra::finalize_allocation ()
       {
 	unsigned int fpr = color->hard_regno - V0_REGNUM;
 	for (unsigned int i = 0; i < color->group->size; ++i)
-	  m_fpr_recency[fpr + i] = m_current_region;
+	  m_fpr_recency[fpr + i * color->group->stride] = m_current_region;
       }
   for (auto *allocno : m_allocnos)
     {
@@ -3225,8 +3244,11 @@ early_ra::finalize_allocation ()
       auto *group = allocno->group ();
       auto *rep = group->color_rep ();
       auto rep_regno = m_colors[rep->color]->hard_regno;
-      auto group_regno = rep_regno + group->color_rep_offset;
+      auto group_regno = rep_regno + group->color_rep_offset * rep->stride;
       allocno->hard_regno = group_regno + allocno->offset * group->stride;
+      gcc_checking_assert (!fpr_conflicts_with_allocno_p
+			   (allocno->hard_regno - V0_REGNUM, allocno));
+      gcc_checking_assert (!fixed_regs[allocno->hard_regno]);
     }
   for (auto *allocno : m_shared_allocnos)
     allocno->hard_regno = m_allocnos[allocno->related_allocno]->hard_regno;

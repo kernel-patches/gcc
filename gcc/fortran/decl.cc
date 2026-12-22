@@ -2581,6 +2581,26 @@ build_struct (const char *name, gfc_charlen *cl, gfc_expr **init,
 	}
     }
 
+  /* Likewise a nonpointer, nonallocatable PDT component, so that it gets
+     the default initializer of the instance rather than the template.  */
+  if (c->ts.type == BT_DERIVED
+      && !(gfc_current_block ()->attr.pdt_template
+	   || gfc_current_block ()->attr.pdt_type)
+      && c->ts.u.derived->attr.pdt_template
+      && !c->attr.pointer && !c->attr.allocatable)
+    {
+      gfc_symbol *pdt_template = c->ts.u.derived;
+      if (gfc_get_pdt_instance (decl_type_param_list, &c->ts.u.derived,
+				&c->param_list) != MATCH_YES)
+	return false;
+      if (c->initializer && c->initializer->expr_type == EXPR_STRUCTURE
+	  && c->initializer->ts.u.derived == pdt_template)
+	{
+	  gfc_free_expr (c->initializer);
+	  c->initializer = gfc_default_initializer (&c->ts);
+	}
+    }
+
   /* Check array components.  */
   if (!c->attr.dimension)
     goto scalar;
@@ -3485,6 +3505,29 @@ gfc_match_old_kind_spec (gfc_typespec *ts)
 }
 
 
+/* Take the kind expression of the declaration being matched, so that a
+   type-spec matched inside its initializer does not replace it.  */
+
+gfc_expr *
+gfc_take_saved_kind_expr (void)
+{
+  gfc_expr *e = saved_kind_expr;
+  saved_kind_expr = NULL;
+  return e;
+}
+
+
+/* Put back a kind expression taken by gfc_take_saved_kind_expr.  */
+
+void
+gfc_restore_saved_kind_expr (gfc_expr *e)
+{
+  if (saved_kind_expr)
+    gfc_free_expr (saved_kind_expr);
+  saved_kind_expr = e;
+}
+
+
 /* Match a kind specification.  Since kinds are generally optional, we
    usually return MATCH_NO if something goes wrong.  If a "kind="
    string is found, then we know we have an error.  */
@@ -4129,6 +4172,9 @@ gfc_get_pdt_instance (gfc_actual_arglist *param_list, gfc_symbol **sym,
   gfc_component *c1, *c2;
   /* Head of the charlen list before the instance's components are built.  */
   gfc_charlen *saved_cl = NULL;
+  /* The enclosing declaration's list, restored when the new list is handed
+     to the caller.  */
+  gfc_actual_arglist *outer_spec_list = type_param_spec_list;
   match m;
   gfc_symtree *s = NULL;
 
@@ -4321,6 +4367,7 @@ gfc_get_pdt_instance (gfc_actual_arglist *param_list, gfc_symbol **sym,
 	  || kind_expr->ts.type != BT_INTEGER)
 	{
 	  gfc_free_actual_arglist (type_param_spec_list);
+	  type_param_spec_list = outer_spec_list;
 	  free (name);
 	  return MATCH_YES;
 	}
@@ -4378,7 +4425,10 @@ gfc_get_pdt_instance (gfc_actual_arglist *param_list, gfc_symbol **sym,
     {
       instance->refs++;
       if (ext_param_list)
-        *ext_param_list = type_param_spec_list;
+	{
+	  *ext_param_list = type_param_spec_list;
+	  type_param_spec_list = outer_spec_list;
+	}
       *sym = instance;
       gfc_commit_symbols ();
       if (bad_parameter_name (instance, pdt, param_list))
@@ -4487,8 +4537,10 @@ gfc_get_pdt_instance (gfc_actual_arglist *param_list, gfc_symbol **sym,
 	    }
 	  instance->attr.extension = c2->ts.u.derived->attr.extension + 1;
 
-	  /* Add the parent initializer.  */
-	  if (!IS_PDT (c2) && !c2->ts.u.derived->attr.alloc_comp)
+	  /* Add the parent initializer, unless the parent's storage
+	     depends on LEN parameters and is set up at run time.  */
+	  if ((!IS_PDT (c2) || !gfc_pdt_len_component (c2->ts.u.derived))
+	      && !c2->ts.u.derived->attr.alloc_comp)
 	    c2->initializer = gfc_generate_initializer (&c2->ts, false);
 	  continue;
 	}
@@ -4700,12 +4752,18 @@ gfc_get_pdt_instance (gfc_actual_arglist *param_list, gfc_symbol **sym,
 	{
 	  c2->initializer = gfc_copy_expr (c1->initializer);
 	  gfc_insert_parameter_exprs (c2->initializer, type_param_spec_list);
+	  /* An untyped template initializer took the component's kind before
+	     the kind parameters were known.  */
+	  if (c2->initializer->ts.type == c2->ts.type
+	      && c2->initializer->ts.kind == 0)
+	    c2->initializer->ts.kind = c2->ts.kind;
 	  /* The template initializers are parsed using gfc_match_expr rather
 	     than gfc_match_init_expr. Apply the missing reduction to the
 	     PDT instance initializers.  */
 	  if (!gfc_reduce_init_expr (c2->initializer))
 	    {
 	      gfc_free_expr (c2->initializer);
+	      c2->initializer = NULL;
 	      goto error_return;
 	    }
 	}
@@ -4723,8 +4781,12 @@ gfc_get_pdt_instance (gfc_actual_arglist *param_list, gfc_symbol **sym,
 	  if (!gfc_is_constant_expr (c2->initializer))
 	    gfc_simplify_expr (c2->initializer, 1);
 
+	  /* A CHARACTER array constructor keeps the kind of its elements, which
+	     are converted by the array constructor itself.  */
 	  if (c2->initializer->ts.type == BT_UNKNOWN
-	      || (c2->initializer->ts.type == c2->ts.type))
+	      || (c2->initializer->ts.type == c2->ts.type
+		  && !(c2->initializer->expr_type == EXPR_ARRAY
+		       && c2->ts.type == BT_CHARACTER)))
 	    c2->initializer->ts = c2->ts;
 	}
     }
@@ -4760,13 +4822,17 @@ gfc_get_pdt_instance (gfc_actual_arglist *param_list, gfc_symbol **sym,
     gfc_remove_saved_charlen (cl);
 
   if (ext_param_list)
-    *ext_param_list = type_param_spec_list;
+    {
+      *ext_param_list = type_param_spec_list;
+      type_param_spec_list = outer_spec_list;
+    }
   *sym = instance;
   free (name);
   return m;
 
 error_return:
   gfc_free_actual_arglist (type_param_spec_list);
+  type_param_spec_list = outer_spec_list;
   free (name);
   return MATCH_ERROR;
 }
@@ -7260,6 +7326,7 @@ cleanup:
     gfc_free_expr (saved_kind_expr);
   if (type_param_spec_list)
     gfc_free_actual_arglist (type_param_spec_list);
+  type_param_spec_list = NULL;
   if (decl_type_param_list)
     gfc_free_actual_arglist (decl_type_param_list);
   saved_kind_expr = NULL;

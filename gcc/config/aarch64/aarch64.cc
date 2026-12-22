@@ -18846,6 +18846,20 @@ aarch64_builtin_vectorization_cost (enum vect_cost_for_stmt type_of_cost,
 	elements = estimated_poly_value (TYPE_VECTOR_SUBPARTS (vectype));
 	return elements * simd_costs->vec_deconstruct_lane_cost;
 
+      case hssr_read:
+	{
+	  const sve_vec_cost *sve_costs = aarch64_tune_params.vec_costs->sve;
+
+	  /* If we don't have a cost for an FFR read, assume it is the same as
+	     an int stmt.  */
+	  if (!sve_costs)
+	    return simd_costs->int_stmt_cost
+		   + costs->cond_not_taken_branch_cost;
+
+	  /* This will be a rdffr + b.nlast.  */
+	  return sve_costs->read_ffr_cost + costs->cond_not_taken_branch_cost;
+	}
+
       default:
 	gcc_unreachable ();
     }
@@ -19636,6 +19650,7 @@ aarch64_vector_costs::count_ops (unsigned int count, vect_cost_for_stmt kind,
     case scalar_to_vec:
     case vector_stmt:
     case scalar_stmt:
+    case hssr_read:
       /* Count predicate conversions on the predicate issue units.  */
       if (sve_issue
 	  && kind == vec_promote_demote
@@ -19664,6 +19679,8 @@ aarch64_vector_costs::count_ops (unsigned int count, vect_cost_for_stmt kind,
 	  || (stmt_info && FLOAT_TYPE_P (aarch64_dr_type (stmt_info))))
 	ops->general_ops += base_issue->fp_simd_store_general_ops * count;
       break;
+    default:
+      gcc_unreachable ();
     }
 
   /* Add any embedded comparison operations.  */
@@ -20599,7 +20616,7 @@ aarch64_vector_costs::finish_cost (const vector_costs *uncast_scalar_costs)
       unsigned int num_vectors_m1;
       FOR_EACH_VEC_ELT (LOOP_VINFO_MASKS (loop_vinfo).rgc_vec,
 			num_vectors_m1, rgm)
-	if (rgm->type)
+	if (rgm->required)
 	  num_masks += num_vectors_m1 + 1;
       for (auto &ops : m_ops)
 	if (auto *issue = ops.sve_issue_info ())
@@ -30102,8 +30119,8 @@ aarch64_evpc_luti (struct expand_vec_perm_d *d, unsigned int bits)
   if (bits == 6)
     emit_insn (gen_aarch64_sve_luti6 (mode, d->target, table, sel));
   else if (sve_p)
-    emit_insn (gen_aarch64_sve_luti (bits, table_mode, d->target, table,
-				     sel, const0_rtx));
+    emit_insn (gen_aarch64_sve_luti_lane (bits, table_mode, d->target, table,
+    					  sel, const0_rtx));
   else
     emit_insn (gen_aarch64_lut (table_mode, sel_mode, d->target, table,
 				sel, const0_rtx, GEN_INT (bits)));

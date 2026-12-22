@@ -60,6 +60,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "langhooks.h"
 #include "opts.h"
 #include "hierarchical_discriminator.h"
+#include "tree-into-ssa.h"
 
 /* Loop Vectorization Pass.
 
@@ -771,6 +772,9 @@ _loop_vec_info::_loop_vec_info (class loop *loop_in, vec_info_shared *shared,
     vectorizable (false),
     can_use_partial_vectors_p (true),
     must_use_partial_vectors_p (false),
+    could_use_hssr_p (true),
+    using_hssr_p (false),
+    use_hssr_unaligned_version_p (false),
     using_partial_vectors_p (false),
     using_decrementing_iv_p (false),
     using_select_vl_p (false),
@@ -856,6 +860,21 @@ release_vec_loop_controls (vec<rgroup_controls> *controls)
   controls->release ();
 }
 
+/* Free all levels of hssr regions.  */
+
+static void
+release_vec_loop_hssr_regions (vec<hssr_region> *regions)
+{
+  for (hssr_region &region : regions)
+    {
+      for (auto &control : region.controls)
+	control.release ();
+      region.controls.release ();
+      region.loads.release ();
+    }
+  regions->release ();
+}
+
 /* Free all memory used by the _loop_vec_info, as well as all the
    stmt_vec_info structs of all the stmts in the loop.  */
 
@@ -863,6 +882,7 @@ _loop_vec_info::~_loop_vec_info ()
 {
   free (bbs);
 
+  release_vec_loop_hssr_regions (&masks.region_vec);
   delete ivexpr_map;
   delete scan_map;
   delete scalar_costs;
@@ -914,7 +934,7 @@ can_produce_all_masks_p (vec_info *vinfo, tree cmp_type)
   rgroup_controls *rgm;
   unsigned int i;
   FOR_EACH_VEC_ELT (vinfo->masks.rgc_vec, i, rgm)
-    if (rgm->type != NULL_TREE
+    if (rgm->required
 	&& !direct_internal_fn_supported_p (IFN_WHILE_ULT,
 					    cmp_type, rgm->type,
 					    OPTIMIZE_FOR_SPEED))
@@ -1117,6 +1137,7 @@ vect_verify_full_masking (vec_info *vinfo)
 	  rgm->max_nscalars_per_iter = nscalars_per_iter;
 	  rgm->type = mask_type;
 	  rgm->factor = 1;
+	  rgm->required = true;
 	}
     }
 
@@ -1262,6 +1283,7 @@ vect_verify_full_masking_avx512 (vec_info *vinfo)
 	      rgm->compare_type = NULL_TREE;
 	      rgm->max_nscalars_per_iter = nscalars_per_iter;
 	      rgm->factor = nvectors;
+	      rgm->required = true;
 	      rgm->bias_adjusted_ctrl = NULL_TREE;
 	    }
 	}
@@ -1286,6 +1308,7 @@ vect_verify_full_masking_avx512 (vec_info *vinfo)
 	      rgm->compare_type = NULL_TREE;
 	      rgm->max_nscalars_per_iter = 1;
 	      rgm->factor = 1;
+	      rgm->required = true;
 	      rgm->bias_adjusted_ctrl = NULL_TREE;
 	    }
 	}
@@ -1346,7 +1369,7 @@ vect_verify_full_masking_avx512 (vec_info *vinfo)
   for (auto &rgc : vinfo->masks.rgc_vec)
     {
       tree mask_type = rgc.type;
-      if (!mask_type)
+      if (!rgc.required)
 	continue;
 
       /* If iv_type is usable as compare type use that - we can elide the
@@ -2419,6 +2442,229 @@ vect_determine_partial_vectors_and_peeling (loop_vec_info loop_vinfo,
   return opt_result::success ();
 }
 
+/* Called when NODE is the child of a node that will be governed by hssr region
+   NEW_REGION.
+
+   Set's the regions for the NODE and recursively its children to all have an
+   appropriate HSSR region for safety.
+
+   That is, if NODE does not already have a region set (not in VISITED) then
+   its region will be set to either:
+   - the previous region (NEW_REGION - 1), if NODE and all it's children are
+     okay to have a larger HSSR mask than necessary, potentially consuming
+     bogus data (see SLP_TREE_HSSR_MASK_NEEDED). They then can be scheduled
+     with the HSSR load.
+   - the new region (NEW_REGION), if it requires an accurate mask, and will be
+     scheduled after the HSSR global state read.
+
+   Return the region index that was set for NODE.  */
+
+static unsigned
+vect_set_hssr_regions (slp_tree node, unsigned new_region,
+		       hash_set<slp_tree> &visited)
+{
+  /* If the node has already been visited, or is a phi node, then stop.  */
+  if (SLP_TREE_TYPE (node) == phi_info_type
+      || visited.add (node))
+    return SLP_TREE_HSSR_REGION (node);
+
+  /* If this is a load and it defines a region, then stop.  */
+  if (SLP_TREE_TYPE (node) == load_vec_info_type)
+    {
+      vect_load_store_data _ls_data{};
+      vect_load_store_data &ls = node->get_data (_ls_data);
+      if (ls.defines_region)
+	return SLP_TREE_HSSR_REGION (node);
+    }
+
+  unsigned max_child_region = 0;
+  /* Propagate the region to all unset children.  */
+  for (slp_tree child : SLP_TREE_CHILDREN (node))
+    {
+      if (child == NULL)
+	continue;
+      unsigned child_region
+	= vect_set_hssr_regions (child, new_region, visited);
+      max_child_region = MAX (max_child_region, child_region);
+    }
+
+  /* Set the HSSR region.
+
+     If this node does not need an accurate mask, then allow it to have
+     the same region as its children, as this may allow it to be
+     scheduled with them and combined.  */
+  SLP_TREE_HSSR_REGION (node)
+    = SLP_TREE_HSSR_MASK_NEEDED (node) ? new_region : max_child_region;
+
+  return SLP_TREE_HSSR_REGION (node);
+}
+
+static int
+sort_instances_by_dominators (const void *instance_1_, const void *instance_2_,
+			      void *)
+{
+  const slp_instance *instance_1 = (const slp_instance*) instance_1_;
+  const slp_instance *instance_2 = (const slp_instance*) instance_2_;
+
+  bool gcond_1_p = SLP_INSTANCE_KIND (*instance_1) == slp_inst_kind_gcond;
+  bool gcond_2_p = SLP_INSTANCE_KIND (*instance_2) == slp_inst_kind_gcond;
+
+  /* If neither of the instances are GCOND, then we don't care, and these
+     should all come at the end and use the last mask.  */
+  if (!gcond_1_p && !gcond_2_p)
+    return 0;
+  /* If only instance_2 is a GCOND, then that should be processed first.  */
+  else if (!gcond_1_p)
+    return 1;
+  /* If only instance_1 is a GCOND, then that should be processed first.  */
+  else if (!gcond_2_p)
+    return -1;
+
+  gimple *s1 = STMT_VINFO_STMT (SLP_INSTANCE_ROOT_STMTS (*instance_1)[0]);
+  gimple *s2 = STMT_VINFO_STMT (SLP_INSTANCE_ROOT_STMTS (*instance_2)[0]);
+
+  /* If both instances are GCONDS, then they should be ordered why which
+     statements BB dominates the other.  */
+  if (gimple_bb (s1) == gimple_bb (s2))
+    return 0;
+  if (dominated_by_p (CDI_DOMINATORS, gimple_bb (s1), gimple_bb (s2)))
+    return 1;
+  return -1;
+}
+
+/* Checks if hssr loads can be used for this loop and makes a
+   decision enabling them.
+
+   Establishes hssr-regions.  */
+
+static opt_result
+vect_create_hssr_regions (loop_vec_info loop_vinfo)
+{
+  auto_vec<slp_instance> instances;
+  hssr_region *new_region = NULL;
+  hash_set<slp_tree> visited;
+  unsigned current_hssr_region_index;
+
+  if (!LOOP_VINFO_FULLY_MASKED_P (loop_vinfo))
+    return opt_result::failure_at (vect_location,
+				   "cannot use mask loop therefore cannot "
+				   "use hssr\n");
+
+  /* Sort the instances by their gcond domination.  */
+
+  instances = LOOP_VINFO_SLP_INSTANCES (loop_vinfo).copy ();
+  instances.stablesort (sort_instances_by_dominators, NULL);
+
+  current_hssr_region_index = 0;
+  /* Work out the HSSR regions.  */
+  for (slp_instance &instance : instances)
+    {
+      /* Check if the instance needs an HSSR region.
+
+	 NOTE: This assumes all HSSR loads are leaf nodes.
+
+	 This is a safe assumption as HSSR loads can't sensibly be made to
+	 do conditional loads so can never take a mask, and we don't yet
+	 support gather HSSR loads.  */
+      if (SLP_INSTANCE_KIND (instance) == slp_inst_kind_gcond)
+	{
+	  LOOP_VINFO_MASKS (loop_vinfo)
+	    .region_vec.safe_grow_cleared (current_hssr_region_index + 1, true);
+	  new_region = &LOOP_VINFO_MASKS (loop_vinfo)
+			  .region_vec[current_hssr_region_index];
+	  for (slp_tree load : SLP_INSTANCE_LOADS (instance))
+	    {
+	      stmt_vec_info stmt_info = SLP_TREE_REPRESENTATIVE (load);
+	      if (!dr_safe_speculative_read_required (stmt_info))
+		continue;
+
+	      /* If the loads have children, then it is a ifcvt mask from other
+		 slp trees.  This is not currently supported by HSSR.  */
+	      if (load->children.length () != 0)
+		return opt_result::failure_at
+			 (vect_location,
+			  "masked loads are not supported.\n");
+
+	      /* Set the load "defines region" to this one.  */
+	      vect_load_store_data _ls_data{};
+	      vect_load_store_data &ls = load->get_data (_ls_data);
+
+	      const vect_memory_access_type memory_access_type
+		= ls.memory_access_type;
+	      if (memory_access_type == VMAT_INVARIANT)
+		continue;
+
+	      /* The number of elements of the load must equal the
+		 vectorization factor, as we must only fault if the next
+		 scalar iteration is a fault, and optionally load later
+		 iterations.
+
+		 This is checked by vectoriable_load.
+
+		 TODO: We could support other cases and grain sizes here.
+		 However, this would likely require separate HSSR regions
+		 which would have high runtime cost.  */
+	      gcc_assert (known_eq (GET_MODE_NUNITS (TYPE_MODE (load->vectype)),
+				    LOOP_VINFO_VECT_FACTOR (loop_vinfo)));
+
+	      /* If this load is already handled by another region, we don't
+		 need to handle it in this one.  */
+	      if (ls.defines_region)
+		continue;
+
+	      /* This load will define the new region.  */
+	      ls.defines_region = current_hssr_region_index + 1;
+
+	      /* This load will be part of the region for this break.  */
+	      new_region->loads.safe_push (load);
+	      new_region->prev_region = current_hssr_region_index;
+
+	      /* Set the region it uses for its mask to be the previous one.
+	       */
+	      SLP_TREE_HSSR_REGION (load) = current_hssr_region_index;
+
+	      /* Set the read point to be the last load.  */
+	      if (!new_region->hssr_read_point
+		  || vect_stmt_dominates_stmt_p
+		       (new_region->hssr_read_point,
+			STMT_VINFO_STMT (stmt_info)))
+		new_region->hssr_read_point
+		  = STMT_VINFO_STMT (stmt_info);
+	    }
+
+	  /* If this region doesn't handle any loads, it isn't needed.  */
+	  if (new_region->loads.is_empty ())
+	    LOOP_VINFO_MASKS (loop_vinfo).region_vec.pop ();
+	  else
+	    current_hssr_region_index += 1;
+
+	  /* Instances region should be the previous instance.  */
+	  SLP_INSTANCE_HSSR_REGION (instance) = current_hssr_region_index;
+	}
+
+      /* Populate the hssr_regions for the nodes in the tree.  */
+      vect_set_hssr_regions (SLP_INSTANCE_TREE (instance),
+			     current_hssr_region_index, visited);
+      /* The root of the SLP instance is the side effect of the region.
+	 So it must always have the final region.  */
+      SLP_TREE_HSSR_REGION (SLP_INSTANCE_TREE (instance))
+	= current_hssr_region_index;
+    }
+
+  /* If none of the instances require loads, then HSSR is pointless.  */
+  if (current_hssr_region_index == 0)
+    {
+      LOOP_VINFO_COULD_USE_HSSR_P (loop_vinfo) = false;
+      return opt_result::failure_at (vect_location,
+				     "there are no reads requiring hssr.\n");
+    }
+
+  /* With HSSR we can have unlimited speculative read.  */
+  LOOP_VINFO_MAX_SPEC_READ_AMOUNT (loop_vinfo) = 0;
+
+  return opt_result::success ();
+}
+
 /* Function vect_analyze_loop_2.
 
    Apply a set of analyses on LOOP specified by LOOP_VINFO, the different
@@ -2667,6 +2913,15 @@ start_over:
 	  LOOP_VINFO_CAN_USE_PARTIAL_VECTORS_P (loop_vinfo) = false;
     }
 
+	/* Check we can generate all the masks we need for HSSR.  */
+  if (LOOP_VINFO_USING_HSSR_P (loop_vinfo)
+      && !vect_can_add_hssr_controls_p (loop_vinfo))
+    {
+      ok = opt_result::failure_at (vect_location,
+				   "cannot generate the HSSR loop controls\n");
+      goto again;
+    }
+
   /* Decide whether this loop_vinfo should use partial vectors or peeling,
      assuming that the loop will be used as a main loop.  We will redo
      this analysis later if we instead decide to use the loop as an
@@ -2680,6 +2935,13 @@ start_over:
      are not subsequently defined.  */
   if (!LOOP_VINFO_USING_PARTIAL_VECTORS_P (loop_vinfo))
     LOOP_VINFO_PARTIAL_VECTORS_STYLE (loop_vinfo) = vect_partial_vectors_none;
+
+  /* Create HSSR regions if required.  */
+  if (LOOP_VINFO_USING_HSSR_P (loop_vinfo))
+    ok = vect_create_hssr_regions (loop_vinfo);
+
+  if (!ok)
+    return ok;
 
   /* If we're vectorizing a loop that uses length "controls" and
      can iterate more than once, we apply decrementing IV approach
@@ -2763,7 +3025,7 @@ start_over:
 
       if (LOOP_VINFO_USING_SELECT_VL_P (loop_vinfo))
 	for (auto rgc : LOOP_VINFO_LENS (loop_vinfo))
-	  if (rgc.type
+	  if (rgc.required
 	      && !direct_internal_fn_supported_p (IFN_SELECT_VL,
 						  rgc.type, iv_type,
 						  OPTIMIZE_FOR_SPEED))
@@ -3002,6 +3264,7 @@ again:
   LOOP_VINFO_MASKS (loop_vinfo).max_nunits = 0;
   release_vec_loop_controls (&LOOP_VINFO_MASKS (loop_vinfo).rgc_vec);
   release_vec_loop_controls (&LOOP_VINFO_LENS (loop_vinfo));
+  release_vec_loop_hssr_regions (&LOOP_VINFO_MASKS (loop_vinfo).region_vec);
   /* Reset assorted flags.  */
   LOOP_VINFO_PEELING_FOR_NITER (loop_vinfo) = false;
   LOOP_VINFO_PEELING_FOR_GAPS (loop_vinfo) = false;
@@ -3011,6 +3274,7 @@ again:
   LOOP_VINFO_CAN_USE_PARTIAL_VECTORS_P (loop_vinfo)
     = saved_can_use_partial_vectors_p;
   LOOP_VINFO_MUST_USE_PARTIAL_VECTORS_P (loop_vinfo) = false;
+  LOOP_VINFO_USE_HSSR_UNALIGNED_VERSION_P (loop_vinfo) = false;
   LOOP_VINFO_USING_PARTIAL_VECTORS_P (loop_vinfo) = false;
   LOOP_VINFO_USING_SELECT_VL_P (loop_vinfo) = false;
   LOOP_VINFO_USING_DECREMENTING_IV_P (loop_vinfo) = false;
@@ -3052,6 +3316,19 @@ vect_better_loop_vinfo_p (loop_vec_info new_loop_vinfo,
 	return new_simdlen_p;
     }
 
+  /* If we should force HSSR when it is possible.  Then always prefer the loops
+     where it is possible.  */
+
+  if ((LOOP_VINFO_USING_HSSR_P (new_loop_vinfo)
+       != LOOP_VINFO_USING_HSSR_P (old_loop_vinfo))
+      && param_vect_hssr_usage == 3)
+    {
+      if (dump_enabled_p ())
+	dump_printf_loc (MSG_NOTE, vect_location,
+			 "HSSR: preferring loop with HSSR\n");
+      return LOOP_VINFO_USING_HSSR_P (new_loop_vinfo);
+    }
+
   const auto *old_costs = old_loop_vinfo->vector_costs;
   const auto *new_costs = new_loop_vinfo->vector_costs;
   if (loop_vec_info main_loop = LOOP_VINFO_ORIG_LOOP_INFO (old_loop_vinfo))
@@ -3090,7 +3367,7 @@ vect_analyze_loop_1 (class loop *loop, vec_info_shared *shared,
 		     const vect_loop_form_info *loop_form_info,
 		     loop_vec_info orig_loop_vinfo,
 		     const vector_modes &vector_modes, unsigned &mode_i,
-		     int masked_p,
+		     int masked_p, bool use_hssr, bool &hssr_useful,
 		     machine_mode &autodetected_vector_mode,
 		     bool &fatal)
 {
@@ -3103,6 +3380,7 @@ vect_analyze_loop_1 (class loop *loop, vec_info_shared *shared,
   loop_vinfo->vector_mode = vector_mode;
   unsigned int suggested_unroll_factor = 1;
   bool single_lane_slp_done_for_suggested_uf = false;
+  LOOP_VINFO_USING_HSSR_P (loop_vinfo) = use_hssr;
 
   /* Run the main analysis.  */
   opt_result res = vect_analyze_loop_2 (loop_vinfo, masked_p, fatal,
@@ -3110,12 +3388,19 @@ vect_analyze_loop_1 (class loop *loop, vec_info_shared *shared,
 					single_lane_slp_done_for_suggested_uf);
   if (dump_enabled_p ())
     dump_printf_loc (MSG_NOTE, vect_location,
-		     "***** Analysis %s with vector mode %s\n",
+		     "***** Analysis %s with vector mode %s%s\n",
 		     res ? "succeeded" : "failed",
-		     GET_MODE_NAME (loop_vinfo->vector_mode));
+		     GET_MODE_NAME (loop_vinfo->vector_mode),
+		     use_hssr ? " and HSSR" : "");
+
+  if (hssr_useful
+      && !LOOP_VINFO_COULD_USE_HSSR_P (loop_vinfo))
+    hssr_useful = false;
 
   auto user_unroll = LOOP_VINFO_LOOP (loop_vinfo)->unroll;
   if (res && !LOOP_VINFO_EPILOGUE_P (loop_vinfo)
+      /* HSSR is never currently useful for unrolled loops.  */
+      && !use_hssr
       /* Check to see if the user wants to unroll or if the target wants to.  */
       && (suggested_unroll_factor > 1 || user_unroll > 1))
     {
@@ -3205,14 +3490,44 @@ vect_analyze_loop_1 (class loop *loop, vec_info_shared *shared,
   return opt_loop_vec_info::success (loop_vinfo);
 }
 
+/* Returns TRUE if a quick minimal check shows it is not worth considering the
+   given MODE for HSSR vectorization.  */
+
+static bool
+vect_skip_hssr_mode_p (machine_mode mode)
+{
+  /* If this is not a vector mode, then it is likely a VOID mode and so we can't
+     tell if we should skip or not.  */
+  if (!VECTOR_MODE_P (mode))
+    return false;
+
+  /* Get the mask mode, if we can't work out a mask mode then skip.  */
+  poly_uint64 nunits = mode_to_nunits (mode);
+  machine_mode mask_mode;
+  if (!targetm.vectorize.get_mask_mode (mode).exists (&mask_mode))
+    return true;
+
+  /* If the target does not support reading the mask mode, then skip.  */
+  tree hssr_mask_type = build_truth_vector_type_for_mode (nunits, mask_mode);
+  if (!direct_internal_fn_supported_p (IFN_READ_HSSR_STATE, hssr_mask_type,
+				       OPTIMIZE_FOR_SPEED))
+    return true;
+
+  return false;
+}
+
 /* Function vect_analyze_loop.
 
    Apply a set of analyses on LOOP, and create a loop_vec_info struct
    for it.  The different analyses will record information in the
-   loop_vec_info struct.  */
+   loop_vec_info struct.
+
+   If FORCE_HSSR is true, then only consider candidates with HSSR.  This should
+   only be used if we have already checked that HSSR vectorization is
+   possible.  */
 opt_loop_vec_info
 vect_analyze_loop (class loop *loop, gimple *loop_vectorized_call,
-		   vec_info_shared *shared)
+		   vec_info_shared *shared, bool force_hssr)
 {
   DUMP_VECT_SCOPE ("analyze_loop_nest");
 
@@ -3276,6 +3591,11 @@ vect_analyze_loop (class loop *loop, gimple *loop_vectorized_call,
   for (unsigned i = 0; i < vector_modes.length (); ++i)
     cached_vf_per_mode.safe_push (0);
 
+  /* HSSR is only ever useful when there are early break exits.  */
+  bool consider_hssr_p = loop_form_info.conds.length () > 1
+			 && param_vect_hssr_usage != 0;
+  bool hssr_possible_p = false;
+
   /* First determine the main loop vectorization mode, either the first
      one that works, starting with auto-detecting the vector mode and then
      following the targets order of preference, or the one with the
@@ -3288,9 +3608,10 @@ vect_analyze_loop (class loop *loop, gimple *loop_vectorized_call,
 	 failed.  */
       cached_vf_per_mode[last_mode_i] = -1;
       opt_loop_vec_info loop_vinfo
-	= vect_analyze_loop_1 (loop, shared, &loop_form_info,
-			       NULL, vector_modes, mode_i, -1,
-			       autodetected_vector_mode, fatal);
+	= vect_analyze_loop_1 (loop, shared, &loop_form_info, NULL,
+			       vector_modes, mode_i, -1, force_hssr,
+			       consider_hssr_p, autodetected_vector_mode,
+			       fatal);
       if (fatal)
 	break;
 
@@ -3326,12 +3647,66 @@ vect_analyze_loop (class loop *loop, gimple *loop_vectorized_call,
 	      delete loop_vinfo;
 	      loop_vinfo = opt_loop_vec_info::success (NULL);
 	    }
-
-	  /* Commit to first_loop_vinfo if we have no reason to try
-	     alternatives.  */
-	  if (!simdlen && !pick_lowest_cost_p)
-	    break;
 	}
+      /* If HSSR hasn't been ruled out and would be useful, then attempt
+	 vectorization with HSSR as an option.  */
+      if (consider_hssr_p && !force_hssr)
+	{
+	  /* Try the next biggest vector size.  */
+	  if (dump_enabled_p ())
+	    dump_printf_loc (MSG_NOTE, vect_location,
+			     "***** Re-trying analysis with vector mode %s and "
+			     "HSSR\n",
+			     GET_MODE_NAME (vector_modes[last_mode_i]));
+	  opt_loop_vec_info hssr_vinfo = opt_loop_vec_info::success (NULL);
+	  if (!vect_skip_hssr_mode_p (vector_modes[last_mode_i]))
+	    hssr_vinfo = vect_analyze_loop_1 (loop, shared, &loop_form_info,
+					      NULL, vector_modes, last_mode_i,
+					      -1, true, consider_hssr_p,
+					      autodetected_vector_mode, fatal);
+	  else
+	    hssr_vinfo = opt_loop_vec_info::failure_at
+	      (vect_location, "HSSR not supported for this mode.\n");
+
+	  if (fatal)
+	    break;
+	  if (hssr_vinfo)
+	    {
+	      /* If this loop could have used FFR, that means it's possible and
+		 is profitable over scalar so even if we don't use HSSR for
+		 the main loop, we can consider using HSSR for an unaligned
+		 fallback.  */
+	      hssr_possible_p = true;
+	      if (!first_loop_vinfo
+		  /* If we should always prefer HSSR and prev did not have
+		     HSSR.  */
+		  || ((param_vect_hssr_usage == 3
+		       && !LOOP_VINFO_USING_HSSR_P (first_loop_vinfo))
+		      /* Or, if we prefer the HSSR loop over for cost
+			 reasons.  */
+		      || (pick_lowest_cost_p
+			  && vect_joust_loop_vinfos (hssr_vinfo,
+						     first_loop_vinfo)
+			  /* Don't over-rule simdlen.  */
+			  && !(simdlen
+			       && known_ne (LOOP_VINFO_VECT_FACTOR (hssr_vinfo),
+					    simdlen)))))
+		{
+		  /* Pick loop_vinfo over first_loop_vinfo.  */
+		  if (first_loop_vinfo)
+		    delete first_loop_vinfo;
+		  first_loop_vinfo = hssr_vinfo;
+		}
+	      else
+		delete hssr_vinfo;
+	    }
+	}
+
+      /* Commit to first_loop_vinfo if we have no reason to try
+	 alternatives.  */
+      if (first_loop_vinfo && !simdlen && !pick_lowest_cost_p)
+	break;
+
       if (mode_i == vector_modes.length ()
 	  || autodetected_vector_mode == VOIDmode)
 	break;
@@ -3344,6 +3719,15 @@ vect_analyze_loop (class loop *loop, gimple *loop_vectorized_call,
     }
   if (!first_loop_vinfo)
     return opt_loop_vec_info::propagate_failure (res);
+
+  /* It it was profitable to use FFR over scalar for any of the modes, but we
+     decided not to and to version for alignment, then we should use HSSR for
+     the misaligned pointer fallback.  */
+  if (hssr_possible_p
+      && !LOOP_VINFO_USING_HSSR_P (first_loop_vinfo)
+      && LOOP_REQUIRES_VERSIONING_FOR_ALIGNMENT (first_loop_vinfo)
+      && param_vect_hssr_usage == 2)
+    LOOP_VINFO_USE_HSSR_UNALIGNED_VERSION_P (first_loop_vinfo) = true;
 
   if (dump_enabled_p ())
     dump_printf_loc (MSG_NOTE, vect_location,
@@ -3439,11 +3823,13 @@ vect_analyze_loop (class loop *loop, gimple *loop_vectorized_call,
 			     "mode %s\n", GET_MODE_NAME (vector_modes[mode_i]));
 
 	  bool fatal;
+	  bool consider_hssr_p = false;
 	  opt_loop_vec_info loop_vinfo
 	    = vect_analyze_loop_1 (loop, shared, &loop_form_info,
 				   orig_loop_vinfo,
-				   vector_modes, mode_i, masked_p,
-				   autodetected_vector_mode, fatal);
+				   vector_modes, mode_i, masked_p, false,
+				   consider_hssr_p, autodetected_vector_mode,
+				   fatal);
 	  if (fatal)
 	    break;
 
@@ -4378,6 +4764,11 @@ vect_estimate_min_profitable_iters (loop_vec_info loop_vinfo,
     (void) add_stmt_cost (target_cost_data, 1, cond_branch_taken,
 			  vect_prologue);
 
+  if (LOOP_VINFO_USING_HSSR_P (loop_vinfo))
+    (void) add_stmt_cost (target_cost_data,
+			  LOOP_VINFO_MASKS (loop_vinfo).region_vec.length (),
+			  hssr_read, vect_body);
+
   /* Count statements in scalar loop.  Using this as scalar cost for a single
      iteration for now.
 
@@ -4512,7 +4903,7 @@ vect_estimate_min_profitable_iters (loop_vec_info loop_vinfo,
       unsigned int num_masks = 0;
       bool need_saturation = false;
       for (auto rgm : LOOP_VINFO_MASKS (loop_vinfo).rgc_vec)
-	if (rgm.type)
+	if (rgm.required)
 	  {
 	    unsigned nvectors = rgm.factor;
 	    num_masks += nvectors;
@@ -4567,7 +4958,7 @@ vect_estimate_min_profitable_iters (loop_vec_info loop_vinfo,
       unsigned int num_vectors_m1;
       FOR_EACH_VEC_ELT (LOOP_VINFO_MASKS (loop_vinfo).rgc_vec,
 			num_vectors_m1, rgm)
-	if (rgm->type)
+	if (rgm->required)
 	  num_masks += num_vectors_m1 + 1;
       gcc_assert (num_masks > 0);
 
@@ -4612,7 +5003,7 @@ vect_estimate_min_profitable_iters (loop_vec_info loop_vinfo,
       rgroup_controls *rgc;
       unsigned int num_vectors_m1;
       FOR_EACH_VEC_ELT (LOOP_VINFO_LENS (loop_vinfo), num_vectors_m1, rgc)
-	if (rgc->type)
+	if (rgc->required)
 	  {
 	    /* May need one SHIFT for nitems_total computation.  */
 	    unsigned nitems = rgc->max_nscalars_per_iter * rgc->factor;
@@ -5755,8 +6146,7 @@ vect_create_epilog_for_reduction (loop_vec_info loop_vinfo,
       /* Create an induction variable.  */
       gimple_stmt_iterator incr_gsi;
       bool insert_after;
-      vect_iv_increment_position (LOOP_VINFO_MAIN_EXIT (loop_vinfo),
-				  &incr_gsi, &insert_after);
+      standard_iv_increment_position (loop, &incr_gsi, &insert_after);
       create_iv (series_vect, PLUS_EXPR, vec_step, NULL_TREE, loop, &incr_gsi,
 		 insert_after, &indx_before_incr, &indx_after_incr);
 
@@ -5795,7 +6185,11 @@ vect_create_epilog_for_reduction (loop_vec_info loop_vinfo,
 					 ccompare,
 					 new_phi_tree, indx_before_incr);
 	}
-      gsi_insert_seq_before (&incr_gsi, stmts, GSI_SAME_STMT);
+      /* The epilogue needs the last matching indices on the exiting
+      iteration, even when the IV increment is in the latch.  */
+      gimple_stmt_iterator index_gsi
+	= gsi_last_bb (LOOP_VINFO_MAIN_EXIT (loop_vinfo)->src);
+      gsi_insert_seq_before (&index_gsi, stmts, GSI_SAME_STMT);
 
       /* Update the phi with the vec cond.  */
       induction_index = new_phi_tree;
@@ -6817,7 +7211,8 @@ vectorize_fold_left_reduction (loop_vec_info loop_vinfo,
       if (LOOP_VINFO_FULLY_MASKED_P (loop_vinfo))
 	{
 	  tree loop_mask
-	    = vect_get_mask (loop_vinfo, gsi, vec_num, vectype_in, i);
+	    = vect_get_mask (loop_vinfo, gsi, vec_num, vectype_in, i, 0,
+			     SLP_TREE_HSSR_REGION (slp_node));
 	  if (is_cond_op)
 	    mask = prepare_vec_mask (loop_vinfo, TREE_TYPE (loop_mask),
 				     loop_mask, vec_opmask[i], gsi);
@@ -8540,7 +8935,8 @@ vect_transform_reduction (loop_vec_info loop_vinfo,
 
 	  auto_vec<tree> args (op.num_ops + (cond_fn_p ? 0 : 2));
 	  tree mask = vect_get_mask (loop_vinfo, gsi, vec_in_num, vectype_in,
-				     mask_index++);
+				     mask_index++, 0,
+				     SLP_TREE_HSSR_REGION (slp_node));
 	  if (cond_fn_p)
 	    {
 	      gcc_assert (internal_fn_mask_index (internal_fn (code)) == 0);
@@ -8567,7 +8963,8 @@ vect_transform_reduction (loop_vec_info loop_vinfo,
 	  if (masked_loop_p && mask_by_cond_expr)
 	    {
 	      tree mask = vect_get_mask (loop_vinfo, gsi, vec_in_num,
-					 vectype_in, mask_index++);
+					 vectype_in, mask_index++, 0,
+					 SLP_TREE_HSSR_REGION (slp_node));
 	      build_vect_cond_expr (code, vop, mask, gsi);
 	    }
 
@@ -9026,6 +9423,15 @@ vectorizable_recurr (loop_vec_info loop_vinfo, stmt_vec_info stmt_info,
   /* So far we only support first-order recurrence auto-vectorization.  */
   if (STMT_VINFO_DEF_TYPE (stmt_info) != vect_first_order_recurrence)
     return false;
+
+  /* We don't support HSSR for first-order-recurrences.  */
+  if (LOOP_VINFO_USING_HSSR_P (loop_vinfo))
+    {
+      if (dump_enabled_p ())
+	dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
+			 "hssr: first-order-recurrences are not supported\n");
+      return false;
+    }
 
   tree vectype = SLP_TREE_VECTYPE (slp_node);
   unsigned ncopies = vect_get_num_copies (loop_vinfo, slp_node);
@@ -10012,6 +10418,15 @@ vectorizable_induction (loop_vec_info loop_vinfo,
     iv_loop = loop;
   gcc_assert (iv_loop == (gimple_bb (phi))->loop_father);
 
+  if (LOOP_VINFO_USING_HSSR_P (loop_vinfo) && SLP_TREE_LANES (slp_node) != 1)
+    {
+      if (dump_enabled_p ())
+	dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
+			 "HSSR: cannot use HSSR as multiple-lane SLP inductions"
+			 "aren't supported.\n");
+      return false;
+    }
+
   if (FLOAT_TYPE_P (vectype) && !param_vect_induction_float)
     {
       if (dump_enabled_p ())
@@ -10682,7 +11097,8 @@ vectorizable_live_operation_1 (loop_vec_info loop_vinfo, basic_block exit_bb,
       tree scalar_type = TREE_TYPE (vectype);
       gimple_seq tem = NULL;
       gimple_stmt_iterator gsi = gsi_last (tem);
-      tree mask = vect_get_mask (loop_vinfo, &gsi, 1, vectype, 0);
+      tree mask = vect_get_mask (loop_vinfo, &gsi, 1, vectype, 0, 0,
+				 SLP_TREE_HSSR_REGION (slp_node));
       tree scalar_res;
       gimple_seq_add_seq (&stmts, tem);
 
@@ -10933,7 +11349,10 @@ vectorizable_live_operation (vec_info *vinfo, stmt_vec_info stmt_info,
 	    LOOP_VINFO_EARLY_BRK_NEEDS_EPILOG (loop_vinfo) = true;
 
 	  if (!direct_internal_fn_supported_p (IFN_EXTRACT_FIRST_ACTIVE,
-						vectype, OPTIMIZE_FOR_BOTH))
+					       vectype, OPTIMIZE_FOR_BOTH)
+	      && !(can_vec_extract_var_idx_p (TYPE_MODE (vectype),
+					      TYPE_MODE (TREE_TYPE (vectype)))
+		   && vect_can_build_early_break_index_p (live_mask_type)))
 	    {
 	      if (dump_enabled_p ())
 		dump_printf_loc (
@@ -11084,9 +11503,10 @@ vectorizable_live_operation (vec_info *vinfo, stmt_vec_info stmt_info,
 		     the VUSE chain.  */
 		  if (single_pred_p (e->dest)
 		      && LOOP_VINFO_EARLY_BRK_STORES (loop_vinfo).is_empty ()
-		      && direct_internal_fn_supported_p
-			   (IFN_INDEX_FIRST_ACTIVE, TREE_TYPE (cmp_op),
-			    OPTIMIZE_FOR_BOTH)
+		      && (direct_internal_fn_supported_p
+			    (IFN_INDEX_FIRST_ACTIVE, TREE_TYPE (cmp_op),
+			     OPTIMIZE_FOR_BOTH)
+			  || vect_early_break_index_based_p (TREE_TYPE (cmp_op)))
 		      && dr
 		      && SLP_TREE_LANES (slp_node) == 1
 		      && !STMT_VINFO_GROUPED_ACCESS (stmt_info)
@@ -11123,8 +11543,8 @@ vectorizable_live_operation (vec_info *vinfo, stmt_vec_info stmt_info,
 
 			  tree ptr = TREE_OPERAND (vec_ref, 0);
 			  tree first
-			    = gimple_build (&stmts, IFN_INDEX_FIRST_ACTIVE,
-					    unsigned_intDI_type_node, cmp_op);
+			    = vect_build_early_break_index (loop_vinfo, &stmts,
+							    cmp_op);
 			  tree offset = gimple_convert (&stmts, sizetype, first);
 			  offset
 			    = gimple_build (&stmts, MULT_EXPR, sizetype, offset,
@@ -11153,10 +11573,19 @@ vectorizable_live_operation (vec_info *vinfo, stmt_vec_info stmt_info,
 
 		  if (!new_tree)
 		    {
+		      /* Convert the extracted vector element to the scalar
+			 type.  */
 		      tree tmp
-			= gimple_build (&stmts, CFN_EXTRACT_FIRST_ACTIVE,
-					TREE_TYPE (vectype), cmp_op,
-					tmp_vec_lhs);
+			= (direct_internal_fn_supported_p
+			     (IFN_EXTRACT_FIRST_ACTIVE, vectype,
+			      OPTIMIZE_FOR_BOTH)
+			   ? gimple_build (&stmts, CFN_EXTRACT_FIRST_ACTIVE,
+					   TREE_TYPE (vectype), cmp_op,
+					   tmp_vec_lhs)
+			   : gimple_build (&stmts, CFN_VEC_EXTRACT,
+					   TREE_TYPE (vectype), tmp_vec_lhs,
+					   vect_build_early_break_index
+					     (loop_vinfo, &stmts, cmp_op)));
 		      new_tree = gimple_convert (&stmts, lhs_type, tmp);
 		    }
 
@@ -11417,12 +11846,16 @@ vect_record_mask (vec_info *vinfo, unsigned int nvectors, tree vectype,
    gives the total number of active lanes across the sequence.
 
    See the comment above vec_masks for more details about the mask
-   arrangement.  */
+   arrangement.
+
+   REGION_INDEX is the index of the HSSR region governing this operation
+   which should be used to get the loop mask.  Or it is 0 to use the loop
+   control mask.  */
 
 tree
 vect_get_mask (vec_info *vinfo, gimple_stmt_iterator *gsi,
 	       unsigned int nvectors, tree vectype, unsigned int index,
-	       unsigned int group_size)
+	       unsigned int group_size, unsigned int region_index)
 {
   gcc_assert (!is_a <bb_vec_info> (vinfo) || group_size != 0);
   gcc_assert (nvectors != 0);
@@ -11498,9 +11931,40 @@ vect_get_mask (vec_info *vinfo, gimple_stmt_iterator *gsi,
 	      SSA_NAME_DEF_STMT (mask) = gimple_build_nop ();
 	      rgm->controls[i] = mask;
 	    }
+
+	  if (loop_vinfo && LOOP_VINFO_USING_HSSR_P (loop_vinfo))
+	    for (hssr_region &region : &masks->region_vec)
+	      {
+		if (region.controls.length () < nvectors)
+		  region.controls.safe_grow_cleared (nvectors);
+
+		vec<tree> *controls = &region.controls[nvectors - 1];
+		if (!controls->is_empty ())
+		  continue;
+
+		controls->safe_grow_cleared (nvectors, true);
+		for (unsigned int i = 0; i < nvectors; ++i)
+		  {
+		    tree mask
+		      = make_temp_ssa_name (mask_type, NULL, "hssr_loop_mask");
+		    /* Provide a dummy definition until the real one is
+		       available.  */
+		    SSA_NAME_DEF_STMT (mask) = gimple_build_nop ();
+		    (*controls)[i] = mask;
+		  }
+	      }
 	}
 
       tree mask = rgm->controls[index];
+      if (loop_vinfo && LOOP_VINFO_USING_HSSR_P (loop_vinfo)
+	  && region_index)
+	mask = vect_get_hssr_region (loop_vinfo,
+				     region_index)
+		 ->controls[nvectors - 1][index];
+
+      /* If we are in an HSSR region, also populate all the other required
+	 masks, and use the HSSR mask.  */
+
       if (maybe_ne (TYPE_VECTOR_SUBPARTS (mask_type),
 		    TYPE_VECTOR_SUBPARTS (vectype)))
 	{
@@ -11684,6 +12148,7 @@ vect_record_len (vec_info *vinfo, unsigned int nvectors, tree vectype,
       rgl->max_nscalars_per_iter = nscalars_per_iter;
       rgl->type = vectype;
       rgl->factor = factor;
+      rgl->required = true;
     }
 }
 
@@ -11857,6 +12322,161 @@ vect_get_len (vec_info *vinfo, gimple_stmt_iterator *gsi, unsigned int nvectors,
 	gsi_insert_seq_before (gsi, seq, GSI_SAME_STMT);
     }
   return loop_len;
+}
+
+/* The index-based approach requires us to be able to reduce a mask
+   to a boolean via (length-controlled) ANY_ACTIVE.  Similarly, we need to be
+   able to obtain the index of the first active element in a mask.
+   Return true if both are supported and false otherwise.
+
+   ??? Naming and concept are somewhat blurred.
+   The two approaches are very roughly:
+
+   (1) SVE
+    loop:
+      vexit = data CMP key
+      vexit = vexit & loop_mask
+      if (vexit != 0)
+	goto exit1
+      ...
+    exit1:
+      idx = INDEX_FIRST_ACTIVE (vexit)
+      out = EXTRACT_FIRST_ACTIVE (data, vexit)
+
+   (2a) RVV "index based"
+    loop:
+      vexit = data CMP key
+      any = COND_LEN_ANY_ACTIVE (vexit)           #3 = (vfirst >= 0)
+      if (any != 0)
+	goto exit1
+      ...
+    exit1:
+      idx = COND_LEN_INDEX_FIRST_ACTIVE (vexit)   #4 = vfirst
+      out = VEC_EXTRACT (data, idx)
+
+   (2b) RVV "index direct"
+    loop:
+      vexit = data CMP key
+      idx = COND_LEN_INDEX_FIRST_ACTIVE (vexit)   # = vfirst, -1 if mask empty
+      if (idx > -1)
+	goto exit1
+      ...
+    exit1:
+      out = VEC_EXTRACT (data, idx)
+
+   (1) has vexit as vector mask and its IFNs reduce the mask, while
+   (2a) and (2b) reduce to a scalar flag/index inside the loop.
+   In (2a) we use COND_LEN_ANY_ACTIVE inside the loop and
+   COND_LEN_INDEX_FIRST_ACTIVE in the exit block which both map to vfirst
+   internally.
+   (2b) would be feasible if we could stipulate COND_LEN_INDEX_FIRST_ACTIVE's
+   return value to -1 for an empty mask but that would pessimize other targets
+   which cannot directly return -1.  For that reason as well as for consistency
+   with (1), we go with (2a).
+   #4 can be elided by RTL CSE later on, as long as it has the exact same
+   RTL expansion as #3.  That's also the reason we emit
+   COND_LEN_INDEX_FIRST_ACTIVE rather than INDEX_FIRST_ACTIVE.  The latter
+   is sufficient but results in a different RTL pattern and couldn't be elided.
+
+   Currently, RVV is the only target that prefers the index approach, hence
+   (2a)'s code is entangled in length masking.  */
+
+bool
+vect_early_break_index_based_p (tree mask_type)
+{
+  return (direct_internal_fn_supported_p (IFN_COND_LEN_ANY_ACTIVE, mask_type,
+					  OPTIMIZE_FOR_BOTH)
+	  && direct_internal_fn_supported_p (IFN_COND_LEN_INDEX_FIRST_ACTIVE,
+					     mask_type, OPTIMIZE_FOR_BOTH));
+}
+
+/* Build a length-masked call to IFN, where IFN is either
+   IFN_COND_LEN_ANY_ACTIVE (MASK) or IFN_COND_LEN_INDEX_FIRST_ACTIVE (MASK)
+   and add the necessary statements to SEQ.  NVECTORS and INDEX refer to
+   the LOOP_VINFO's length-mask index. */
+
+tree
+vect_build_len_mask_reduction (loop_vec_info loop_vinfo, gimple_seq *seq,
+			       internal_fn ifn, tree mask,
+			       unsigned int nvectors, unsigned int index)
+{
+  gcc_assert (ifn == IFN_COND_LEN_ANY_ACTIVE
+	      || ifn == IFN_COND_LEN_INDEX_FIRST_ACTIVE);
+
+  tree mask_type = TREE_TYPE (mask);
+  tree len = size_int (TYPE_VECTOR_SUBPARTS (mask_type));
+  gimple_stmt_iterator gsi = gsi_end (*seq);
+  if (LOOP_VINFO_FULLY_WITH_LENGTH_P (loop_vinfo))
+    len = vect_get_len (loop_vinfo, &gsi, nvectors, mask_type, index, 1,
+			true);
+  tree bias = build_int_cst (intQI_type_node,
+			     LOOP_VINFO_PARTIAL_LOAD_STORE_BIAS (loop_vinfo));
+  tree res = make_temp_ssa_name (unsigned_intDI_type_node, NULL, "vexit");
+  gcall *call = gimple_build_call_internal (ifn, 4,
+					    build_all_ones_cst (mask_type),
+					    mask, len, bias);
+  gimple_call_set_lhs (call, res);
+  gimple_seq_add_stmt (seq, call);
+  return res;
+}
+
+/* Return true if vect_build_early_break_index can compute the index of
+   the first active element of a mask of type MASK_TYPE.  */
+
+bool
+vect_can_build_early_break_index_p (tree mask_type)
+{
+  return (vect_early_break_index_based_p (mask_type)
+	  || direct_internal_fn_supported_p (IFN_INDEX_FIRST_ACTIVE, mask_type,
+					     OPTIMIZE_FOR_BOTH)
+	  || (direct_internal_fn_supported_p (IFN_TAKE_EXCL_ACTIVE, mask_type,
+					      OPTIMIZE_FOR_BOTH)
+	      && direct_internal_fn_supported_p (IFN_COUNT_ACTIVE, mask_type,
+						 OPTIMIZE_FOR_BOTH)));
+}
+
+/* Build the first active index for both mask-based and index-based
+   approaches and return it, adding statements to SEQ.  To be used for
+   live outs and related after the loop.*/
+
+tree
+vect_build_early_break_index (loop_vec_info loop_vinfo, gimple_seq *seq,
+			      tree mask)
+{
+  tree mask_type = TREE_TYPE (mask);
+  tree idx_type = unsigned_intDI_type_node;
+
+  if (vect_early_break_index_based_p (mask_type))
+    {
+      /* This is supposed to be called in an exit block and we don't actually
+	 need INDEX_FIRST_ACTIVE to be length controlled at that point as we
+	 know the exit was taken.  Elements past the length cannot spoil that
+	 result anymore so a simple IFN_INDEX_FIRST_ACTIVE would suffice.
+	 But we need to make sure to emit the exact same operation as inside
+	 the loop in order to be able to rely on CSE to elide the operation we
+	 emit here.  COND_LEN_INDEX_FIRST_ACTIVE and INDEX_FIRST_ACTIVE have
+	 different RTL representations and wouldn't be treated as similar.  */
+      return vect_build_len_mask_reduction
+	(loop_vinfo, seq, IFN_COND_LEN_INDEX_FIRST_ACTIVE, mask, 1, 0);
+    }
+
+  if (direct_internal_fn_supported_p (IFN_INDEX_FIRST_ACTIVE, mask_type,
+				      OPTIMIZE_FOR_BOTH))
+    return gimple_build (seq, IFN_INDEX_FIRST_ACTIVE, idx_type, mask);
+
+  tree pred = gimple_build (seq, IFN_TAKE_EXCL_ACTIVE, mask_type, mask);
+  return gimple_build (seq, IFN_COUNT_ACTIVE, idx_type, pred);
+}
+
+/* Returns the HSSR region of index REGION_INDEX from LOOP_VINFO.  */
+
+hssr_region *
+vect_get_hssr_region (loop_vec_info loop_vinfo, unsigned region_index)
+{
+  if (region_index == 0)
+    return NULL;
+  /* We index from 1 for regions, as 0 is considered the loop masks.  */
+  return &LOOP_VINFO_MASKS (loop_vinfo).region_vec[region_index - 1];
 }
 
 /* Generate the tree for the loop len mask and return it.  Given the lens,
@@ -12289,8 +12909,7 @@ vect_update_ivs_after_vectorizer_for_early_breaks (loop_vec_info loop_vinfo)
   /* Write the adjustments at the end of the iv increment.  */
   bool insert_after;
   gimple_stmt_iterator incr_gsi;
-  vect_iv_increment_position (LOOP_VINFO_MAIN_EXIT (loop_vinfo), &incr_gsi,
-			      &insert_after);
+  standard_iv_increment_position (loop, &incr_gsi, &insert_after);
 
   if (insert_after)
     gsi_insert_seq_after (&incr_gsi, stmts, GSI_NEW_STMT);
@@ -12310,7 +12929,6 @@ vect_update_ivs_after_vectorizer_for_early_breaks (loop_vec_info loop_vinfo)
 	    continue;
 	  auto bb = gcond->bb;
 	  tree cmp_op = *LOOP_VINFO_EARLY_BRK_DEPS (loop_vinfo)->get (bb);
-	  tree mask_type = TREE_TYPE (cmp_op);
 	  /* Now rewrite the code to use the new IV for linear IVs.  */
 	  edge exit_e = EDGE_SUCC (bb, 0);
 	  if (flow_bb_inside_loop_p (loop, exit_e->dest))
@@ -12333,19 +12951,10 @@ vect_update_ivs_after_vectorizer_for_early_breaks (loop_vec_info loop_vinfo)
 
 	     This distinction lets targets choose either a direct first-active
 	     operation or a partition-and-count sequence.  */
-	  internal_fn active_fn = IFN_INDEX_FIRST_ACTIVE;
-	  tree active_mask = cmp_op;
-	  if (!direct_internal_fn_supported_p (active_fn, mask_type,
-					       OPTIMIZE_FOR_BOTH))
-	    {
-	      active_mask = make_temp_ssa_name (mask_type, NULL, "pred");
-	      gcall *p_call
-		= gimple_build_call_internal (IFN_TAKE_EXCL_ACTIVE, 1,
-					      cmp_op);
-	      gimple_call_set_lhs (p_call, active_mask);
-	      gsi_insert_before (&last_gsi, p_call, GSI_SAME_STMT);
-	      active_fn = IFN_COUNT_ACTIVE;
-	    }
+	  gimple_seq idx_stmts = NULL;
+	  tree first_idx
+	    = vect_build_early_break_index (loop_vinfo, &idx_stmts, cmp_op);
+	  gsi_insert_seq_before (&last_gsi, idx_stmts, GSI_SAME_STMT);
 
 	  gphi_iterator gsi1;
 	  for (gsi1 = gsi_start_phis (update_bb); !gsi_end_p (gsi1);)
@@ -12417,9 +13026,7 @@ vect_update_ivs_after_vectorizer_for_early_breaks (loop_vec_info loop_vinfo)
 				 (gimple *) phi);
 
 	      tree res = PHI_RESULT (phi1);
-	      tree reduc_iv = gimple_build (&stmts, active_fn,
-					    unsigned_intDI_type_node,
-					    active_mask);
+	      tree reduc_iv = first_idx;
 
 	      tree stype = TREE_TYPE (step_expr);
 	      /* The offset can overflow even when every scalar IV value is
@@ -12518,7 +13125,9 @@ vect_update_ivs_after_vectorizer_for_early_breaks (loop_vec_info loop_vinfo)
    Returns scalar epilogue loop if any.  */
 
 class loop *
-vect_transform_loop (loop_vec_info loop_vinfo, gimple *loop_vectorized_call)
+vect_transform_loop (loop_vec_info loop_vinfo, gimple *loop_vectorized_call,
+		     hash_table<simduid_to_vf> *&simduid_to_vf_htab,
+		     unsigned *num_vectorized_loops)
 {
   class loop *loop = LOOP_VINFO_LOOP (loop_vinfo);
   class loop *epilogue = NULL;
@@ -12569,12 +13178,24 @@ vect_transform_loop (loop_vec_info loop_vinfo, gimple *loop_vectorized_call)
   /* Version the loop first, if required, so the profitability check
      comes first.  */
 
-  if (LOOP_REQUIRES_VERSIONING (loop_vinfo))
+  if (LOOP_REQUIRES_VERSIONING_WITHOUT_HSSR (loop_vinfo)
+      || (LOOP_VINFO_USE_HSSR_UNALIGNED_VERSION_P (loop_vinfo)
+	  && !uncounted_p
+	  && maybe_ne (LOOP_VINFO_VERSIONING_THRESHOLD (loop_vinfo), 0U)))
     {
       class loop *sloop
-	= vect_loop_versioning (loop_vinfo, loop_vectorized_call);
+	= vect_loop_versioning (loop_vinfo, loop_vectorized_call, false);
       sloop->force_vectorize = false;
       check_profitability = false;
+    }
+
+  /* Version for the alignment check and vectorize the alternative with FFR.  */
+  if (LOOP_VINFO_USE_HSSR_UNALIGNED_VERSION_P (loop_vinfo)
+      && LOOP_REQUIRES_VERSIONING_FOR_ALIGNMENT (loop_vinfo))
+    {
+      class loop *sloop = vect_loop_versioning (loop_vinfo, NULL, true);
+      try_vectorize_loop_1 (simduid_to_vf_htab, num_vectorized_loops, sloop,
+			    NULL, NULL, true, cfun);
     }
 
   /* Make sure there exists a single-predecessor exit bb also on the
@@ -12903,6 +13524,39 @@ vect_transform_loop (loop_vec_info loop_vinfo, gimple *loop_vectorized_call)
       if (dump_enabled_p ())
 	dump_printf_loc (MSG_NOTE, vect_location, "Disabling unrolling due to"
 			 " variable-length vectorization factor\n");
+    }
+
+  /* Save and restore the HSSR state.  */
+  if (LOOP_VINFO_USING_HSSR_P (loop_vinfo))
+    {
+      tree hssr_type = LOOP_VINFO_MASKS (loop_vinfo).rgc_vec[0].type;
+
+      tree hssr_ssa = make_temp_ssa_name (hssr_type, NULL, "hssr_preservation");
+
+      gcall *call = gimple_build_call_internal (IFN_READ_HSSR_STATE, 0);
+      gimple_set_lhs (call, hssr_ssa);
+      gsi_insert_on_edge_immediate (loop_preheader_edge (loop), call);
+
+
+      /* Initializze the hssr state to all true.  */
+      gcall *set_hssr_call
+	= gimple_build_call_internal (IFN_SET_HSSR_STATE, 1,
+				      build_all_ones_cst (hssr_type));
+      gsi_insert_on_edge_immediate (loop_preheader_edge (loop), set_hssr_call);
+
+      auto_vec<edge> exits = get_loop_exit_edges (loop);
+      for (edge e: exits)
+	{
+	  gcall *call = gimple_build_call_internal (IFN_SET_HSSR_STATE, 1,
+						    hssr_ssa);
+	  gsi_insert_on_edge_immediate (e, call);
+	}
+
+      vect_add_hssr_fixup_controls (loop_vinfo);
+
+      /* If we were using HSSR then we will have added VDEFS and VUSES for HSSR
+	 elements.  */
+      update_ssa (TODO_update_ssa_only_virtuals);
     }
 
   /* When we have unrolled the loop due to a user requested value we should

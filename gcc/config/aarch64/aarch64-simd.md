@@ -726,7 +726,7 @@
 
 ;; These instructions map to the __builtins for the Dot Product
 ;; indexed operations.
-(define_insn "aarch64_<sur>dot_lane<vsi2qi><vczle><vczbe>"
+(define_insn "@aarch64_<sur>dot_lane<vsi2qi><vczle><vczbe>"
   [(set (match_operand:VS 0 "register_operand" "=w")
 	(plus:VS
 	  (unspec:VS [(match_operand:<VSI2QI> 2 "register_operand" "w")
@@ -739,7 +739,7 @@
   [(set_attr "type" "neon_dot<q>")]
 )
 
-(define_insn "aarch64_<sur>dot_laneq<vsi2qi><vczle><vczbe>"
+(define_insn "@aarch64_<sur>dot_laneq<vsi2qi><vczle><vczbe>"
   [(set (match_operand:VS 0 "register_operand" "=w")
 	(plus:VS
 	  (unspec:VS [(match_operand:<VSI2QI> 2 "register_operand" "w")
@@ -754,7 +754,7 @@
 
 ;; These instructions map to the __builtins for the armv8.6a I8MM usdot, sudot
 ;; (by element) Dot Product operations.
-(define_insn "aarch64_<DOTPROD_I8MM:sur>dot_lane<VB:isquadop><VS:vsi2qi><vczle><vczbe>"
+(define_insn "@aarch64_<DOTPROD_I8MM:sur>dot_lane<VB:isquadop><VS:vsi2qi><vczle><vczbe>"
   [(set (match_operand:VS 0 "register_operand" "=w")
 	(plus:VS
 	  (unspec:VS [(match_operand:<VS:VSI2QI> 2 "register_operand" "w")
@@ -780,7 +780,7 @@
   [(set_attr "type" "neon_dot<q>")]
 )
 
-(define_insn "sdot_lane<VF:isquadop><VDQSF:vsi2qi><vczle><vczbe>"
+(define_insn "@sdot_lane<VF:isquadop><VDQSF:vsi2qi><vczle><vczbe>"
   [(set (match_operand:VDQSF 0 "register_operand" "=w")
 	(plus:VDQSF
 	  (unspec:VDQSF
@@ -3819,12 +3819,12 @@
 ;; of that vector are used.  We can greatly simplify the RTL expression using
 ;; this splitter.
 (define_insn_and_split "*aarch64_<su>addlv<mode>_reduction"
- [(set (match_operand:<VWIDE_S> 0 "register_operand")
+ [(set (match_operand:<VWIDE_S> 0 "register_operand" "=w")
        (unspec:<VWIDE_S>
 	 [(plus:<VDBLW>
 	    (vec_select:<VDBLW>
 	      (ANY_EXTEND:<V2XWIDE>
-		(match_operand:VDQV_L 1 "register_operand"))
+		(match_operand:VDQV_L 1 "register_operand" "w"))
 	      (match_operand:<V2XWIDE> 2 "vect_par_cnst_select_half"))
 	    (vec_select:<VDBLW> (ANY_EXTEND:<V2XWIDE> (match_dup 1))
 	      (match_operand:<V2XWIDE> 3 "vect_par_cnst_select_half")))]
@@ -5928,7 +5928,7 @@
 
 ;; fmulx.
 
-(define_insn "aarch64_fmulx<mode>"
+(define_insn "@aarch64_fmulx<mode>"
   [(set (match_operand:VHSDF_HSDF 0 "register_operand" "=w")
 	(unspec:VHSDF_HSDF
 	  [(match_operand:VHSDF_HSDF 1 "register_operand" "w")
@@ -10297,7 +10297,7 @@
 )
 
 ;; 8-bit integer matrix multiply-accumulate
-(define_insn "aarch64_simd_<sur>mmlav16qi"
+(define_insn "@aarch64_simd_<sur>mmlav16qi"
   [(set (match_operand:V4SI 0 "register_operand" "=w")
 	(plus:V4SI
 	 (unspec:V4SI [(match_operand:V16QI 2 "register_operand" "w")

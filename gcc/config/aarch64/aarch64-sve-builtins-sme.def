@@ -44,6 +44,10 @@
 DEF_SME_ZA_FUNCTION_GS_FPM (NAME, SHAPE, TYPES, none, PREDS, unused)
 #endif
 
+/* Same as `DEF_SME_FUNCTION_GS` above, but with differing NAME and function BASE name.  */
+#define DEF_SME_FUNCTION_BASE_GS(NAME, BASE, SHAPE, TYPES, GROUPS, PREDS) \
+  DEF_SME_FUNCTION_BASE_GS_FPM (NAME, BASE, SHAPE, TYPES, GROUPS, PREDS, unused)
+
 #define REQUIRED_EXTENSIONS streaming_compatible (0)
 DEF_SME_FUNCTION (arm_has_sme, bool_inherent, none, none)
 DEF_SME_FUNCTION (arm_in_streaming_mode, bool_inherent, none, none)
@@ -297,6 +301,11 @@ DEF_SME_FUNCTION_GS (svwrite_lane_zt, write_lane_zt, all_data,  none, none)
 DEF_SME_FUNCTION_GS (svluti4_zt,      luti4_zt,      b_integer, x4,   none)
 #undef REQUIRED_EXTENSIONS
 
+#define REQUIRED_EXTENSIONS streaming_only (AARCH64_FL_SME2p3)
+DEF_SME_FUNCTION_BASE_GS (svluti6_lane, svluti6_lane_sme, luti6_lane_sme, h_u8, x23, none)
+DEF_SME_FUNCTION_BASE_GS (svluti6_zt, svluti6_zt, luti6_zt, b_data, x14, none)
+#undef REQUIRED_EXTENSIONS
+
 #define REQUIRED_EXTENSIONS streaming_only (AARCH64_FL_SME_F8F16)
 DEF_SME_ZA_FUNCTION_GS_FPM (svmla_lane, binary_za_slice_lane, za_h_mf8,
 			    vg2, none, set)
@@ -409,3 +418,5 @@ DEF_SME_ZA_FUNCTION_GS_FPM (svtmopa_lane, ternary_za_uint_dual_single, tmop_s_mf
 #undef DEF_SME_ZA_FUNCTION_GS_FPM
 #undef DEF_SME_FUNCTION
 #undef DEF_SME_FUNCTION_GS
+#undef DEF_SME_FUNCTION_BASE_GS
+#undef DEF_SME_FUNCTION_BASE_GS_FPM
