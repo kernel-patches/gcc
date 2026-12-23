@@ -15698,6 +15698,10 @@ tsubst_function_decl (tree t, tree args, tsubst_flags_t complain,
   determine_visibility (r);
   if (DECL_SECTION_NAME (t))
     set_decl_section_name (r, t);
+
+  if (DECL_DEFAULTED_FN (r))
+    defaulted_rettype_check (r, args);
+
   if (DECL_DEFAULTED_OUTSIDE_CLASS_P (r)
       && COMPLETE_TYPE_P (DECL_CONTEXT (r))
       && !processing_template_decl)
@@ -25644,7 +25648,7 @@ resolve_overloaded_unification (tree tparms,
 {
   tree tempargs = copy_node (targs);
   int good = 0;
-  tree goodfn = NULL_TREE;
+  tree goodargs = NULL_TREE;
   bool addr_p;
 
   if (TREE_CODE (arg) == ADDR_EXPR)
@@ -25707,9 +25711,10 @@ resolve_overloaded_unification (tree tparms,
 	      elem = TREE_TYPE (fn);
 	      if (try_one_overload (tparms, targs, tempargs, parm,
 				    elem, strict, sub_strict, addr_p, explain_p)
-		  && (!goodfn || !same_type_p (goodfn, elem)))
+		  && (!goodargs || !comp_template_args (goodargs, tempargs)))
 		{
-		  goodfn = elem;
+		  if (!goodargs)
+		    goodargs = copy_node (tempargs);
 		  ++good;
 		}
 	    }
@@ -25729,6 +25734,12 @@ resolve_overloaded_unification (tree tparms,
        not just the function on its own.  */
     return false;
   else
+    /* [temp.deduct.call]/6.2: "If the argument is an overload set (not
+       containing function templates), trial argument deduction is attempted
+       using each of the members of the set whose associated constraints
+       ([temp.constr.constr]) are satisfied. If all successful deductions yield
+       the same deduced A, that deduced A is the result of deduction;
+       otherwise, the parameter is treated as a non-deduced context."  */
     for (lkp_iterator iter (arg); iter; ++iter)
       {
 	tree fn = *iter;
@@ -25739,12 +25750,20 @@ resolve_overloaded_unification (tree tparms,
 	tree elem = TREE_TYPE (fn);
 	if (try_one_overload (tparms, targs, tempargs, parm, elem,
 			      strict, sub_strict, addr_p, explain_p)
-	    && (!goodfn || !same_type_p (goodfn, elem)))
+	    /* Use the deduced parameters as a proxy for "the deduced A".  */
+	    && (!goodargs || !comp_template_args (goodargs, tempargs)))
 	  {
-	    goodfn = elem;
+	    if (!goodargs)
+	      goodargs = copy_node (tempargs);
 	    ++good;
 	  }
       }
+
+  if (goodargs)
+    {
+      ggc_free (tempargs);
+      tempargs = goodargs;
+    }
 
   /* [temp.deduct.type] A template-argument can be deduced from a pointer
      to function or pointer to member function argument if the set of
@@ -25773,6 +25792,8 @@ resolve_overloaded_unification (tree tparms,
 	    TREE_VEC_ELT (targs, i) = new_;
 	  }
     }
+  ggc_free (tempargs);
+
   if (good)
     return true;
 
@@ -28934,7 +28955,7 @@ maybe_instantiate_noexcept (tree fn, tsubst_flags_t complain)
 	return true;
 
       ++function_depth;
-      maybe_synthesize_method (fn);
+      synthesize_method (fn);
       --function_depth;
       return !DECL_DELETED_FN (fn);
     }

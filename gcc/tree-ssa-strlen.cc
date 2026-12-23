@@ -1406,10 +1406,19 @@ maybe_invalidate (gimple *stmt, bool zero_write = false)
       bool dont_invalidate = si->dont_invalidate;
       si->dont_invalidate = false;
 
+      ao_ref r;
+      if (!zero_write
+	  && si->stmt
+	  && gimple_call_builtin_p (si->stmt, BUILT_IN_CALLOC))
+	{
+	  ao_ref_init_from_ptr_and_size (&r, si->ptr, NULL_TREE);
+	  if (stmt_may_clobber_ref_p_1 (stmt, &r))
+	    si->stmt = NULL;
+	}
+
       if (dont_invalidate)
 	continue;
 
-      ao_ref r;
       tree size = si->nonzero_chars;
       ao_ref_init_from_ptr_and_size (&r, si->ptr, size);
       /* Include the terminating nul in the size of the string
@@ -1438,23 +1447,6 @@ maybe_invalidate (gimple *stmt, bool zero_write = false)
 	  set_strinfo (i, NULL);
 	  free_strinfo (si);
 	  continue;
-	}
-
-      if (size
-	  && !zero_write
-	  && si->stmt
-	  && is_gimple_call (si->stmt)
-	  && (DECL_FUNCTION_CODE (gimple_call_fndecl (si->stmt))
-	      == BUILT_IN_CALLOC))
-	{
-	  /* If the clobber test above considered the length of
-	     the string (including the nul), then for (potentially)
-	     non-zero writes that might modify storage allocated by
-	     calloc consider the whole object and if it might be
-	     clobbered by the statement reset the statement.  */
-	  ao_ref_init_from_ptr_and_size (&r, si->ptr, NULL_TREE);
-	  if (stmt_may_clobber_ref_p_1 (stmt, &r))
-	    si->stmt = NULL;
 	}
     }
 
@@ -1653,10 +1645,12 @@ zero_length_string (tree ptr, strinfo *chainsi)
    related strinfos so that they match the new ORIGSI.  This involves:
 
    - adding ADJ to the nonzero_chars fields
-   - copying full_string_p from the new ORIGSI.  */
+   - copying full_string_p from the new ORIGSI
+   - setting dont_invalidate if DONT_INVALIDATE.  */
 
 static void
-adjust_related_strinfos (location_t loc, strinfo *origsi, tree adj)
+adjust_related_strinfos (location_t loc, strinfo *origsi, tree adj,
+			 bool dont_invalidate = true)
 {
   strinfo *si = verify_related_strinfos (origsi);
 
@@ -1683,7 +1677,8 @@ adjust_related_strinfos (location_t loc, strinfo *origsi, tree adj)
 	  si->full_string_p = origsi->full_string_p;
 
 	  si->endptr = NULL_TREE;
-	  si->dont_invalidate = true;
+	  if (dont_invalidate)
+	    si->dont_invalidate = true;
 	}
       nsi = get_next_strinfo (si);
       if (nsi == NULL)
@@ -2366,7 +2361,7 @@ strlen_pass::handle_builtin_strlen ()
 		  old = fold_convert_loc (loc, TREE_TYPE (lhs), old);
 		  tree adj = fold_build2_loc (loc, MINUS_EXPR,
 					      TREE_TYPE (lhs), lhs, old);
-		  adjust_related_strinfos (loc, si, adj);
+		  adjust_related_strinfos (loc, si, adj, false);
 		  /* Use the constant minimum length as the lower bound
 		     of the non-constant length.  */
 		  wide_int min = wi::to_wide (old);
@@ -3816,7 +3811,8 @@ strlen_pass::handle_alloc_call (built_in_function bcode)
   si->alloc = stmt;
   set_strinfo (idx, si);
   si->writable = true;
-  si->dont_invalidate = true;
+  if (gimple_vdef (stmt))
+    si->dont_invalidate = true;
 }
 
 /* Returns true of the last statement of the bb is a conditional
@@ -3897,6 +3893,10 @@ strlen_pass::handle_builtin_memset (bool *zero_write)
   tree memset_val = gimple_call_arg (memset_stmt, 1);
   tree memset_size = gimple_call_arg (memset_stmt, 2);
 
+  /* Let the caller know the memset call writes only zeros.  */
+  if (integer_zerop (memset_val))
+    *zero_write = true;
+
   /* Set to the non-constant offset added to PTR.  */
   wide_int offrng[2];
   int idx1 = get_stridx (ptr, memset_stmt, offrng, ptr_qry.rvals);
@@ -3940,10 +3940,8 @@ strlen_pass::handle_builtin_memset (bool *zero_write)
   gimple *alloc_stmt = si1->alloc;
   if (!alloc_stmt || !is_gimple_call (alloc_stmt))
     return false;
-  tree callee1 = gimple_call_fndecl (alloc_stmt);
   if (!valid_builtin_call (alloc_stmt))
     return false;
-  tree alloc_size = gimple_call_arg (alloc_stmt, 0);
 
   /* Check for overflow.  */
   maybe_warn_overflow (memset_stmt, false, memset_size, NULL, false, true);
@@ -3952,6 +3950,10 @@ strlen_pass::handle_builtin_memset (bool *zero_write)
      (the statement may be null even when SI1->ALLOC is not).  */
   if (!si1->stmt)
     return false;
+  bool calloc_p = gimple_call_builtin_p (si1->stmt, BUILT_IN_CALLOC);
+  if (!calloc_p && !gimple_call_builtin_p (si1->stmt, BUILT_IN_MALLOC))
+    return false;
+  tree alloc_size = gimple_call_arg (si1->stmt, 0);
 
   /* Avoid optimizing if store is at a variable offset from the beginning
      of the allocated object.  */
@@ -3962,16 +3964,11 @@ strlen_pass::handle_builtin_memset (bool *zero_write)
   if (!integer_zerop (memset_val))
     return false;
 
-  /* Let the caller know the memset call cleared the destination.  */
-  *zero_write = true;
-
-  enum built_in_function code1 = DECL_FUNCTION_CODE (callee1);
-  if (code1 == BUILT_IN_CALLOC)
+  if (calloc_p)
     /* Not touching alloc_stmt */ ;
   else if (!allow_memset_malloc_to_calloc (ptr, gimple_bb (si1->stmt), gimple_bb (memset_stmt)))
      return false;
-  else if (code1 == BUILT_IN_MALLOC
-	   && operand_equal_p (memset_size, alloc_size, 0))
+  else if (operand_equal_p (memset_size, alloc_size, 0))
     {
       /* Replace the malloc + memset calls with calloc.  */
       gimple_stmt_iterator gsi1 = gsi_for_stmt (si1->stmt);
