@@ -84,13 +84,15 @@ public:
   // can temporarily be the use of regno I - 1 by that instruction.
   auto_vec<access_info *> last_access;
 
-  // A bitmap used to hold EBB_LIVE_IN_FOR_DEBUG.
-  auto_bitmap tmp_ebb_live_in_for_debug;
+  // Used temporarily while building instructions.
+  auto_vec<access_info *> prev_last_access;
+
+  // A bitmap used to hold EBB_LIVE_IN.
+  auto_bitmap tmp_ebb_live_in;
 
   // If nonnull, a bitmap of registers that are live on entry to this EBB,
-  // with a tree view for quick lookup.  This bitmap is calculated lazily
-  // and is only used if MAY_HAVE_DEBUG_INSNS.
-  bitmap ebb_live_in_for_debug;
+  // with a tree view for quick lookup.  This bitmap is calculated lazily.
+  bitmap ebb_live_in;
 
   // The set of registers that might need to have phis associated with them.
   // Registers outside this set are known to have a single definition that
@@ -99,9 +101,8 @@ public:
   // Before RA, about 5% of registers are typically in the set.
   auto_sbitmap potential_phi_regs;
 
-  // A sparse bitmap representation of POTENTIAL_PHI_REGS.  Only used if
-  // MAY_HAVE_DEBUG_INSNS.
-  auto_bitmap potential_phi_regs_for_debug;
+  // A sparse bitmap representation of POTENTIAL_PHI_REGS.
+  auto_bitmap potential_phi_regs_bitmap;
 
   // The set of registers that have been defined so far in the current EBB.
   auto_bitmap ebb_def_regs;
@@ -119,22 +120,27 @@ public:
   // an EBB having consecutive positions.
   auto_vec<int> bb_to_rpo;
 
-  // This stack is divided into sections, with one section for the
+  // These two stacks are divided into sections, with one section for the
   // current basic block and one section for each dominating block.
-  // Each element is a register definition.
   //
-  // If the section for block B contains a definition D of a register R,
-  // then one of two things is true:
+  // The FIRST_DEF_STACK section for a block B contains register number R
+  // if B defines R and no definition of R dominates B.
   //
-  // - D occurs in B and no definition of R dominates B.
-  // - D dominates B and is the nearest dominating definition of R.
-  //
-  // The two cases are distinguished by the value of D->bb ().
-  auto_vec<def_info *> def_stack;
+  // The PREV_DEF_STACK section for a block B contains a definition D
+  // if D dominates B and is the nearest dominating definition of D's
+  // register.
+  auto_vec<unsigned int> first_def_stack;
+  auto_vec<def_info *> prev_def_stack;
 
-  // The top of this stack records the start of the current block's
-  // section in DEF_STACK.
-  auto_vec<unsigned int> old_def_stack_limit;
+  // The top of these stacks record the start of the current block's
+  // section in FIRST_DEF_STACK and PREV_DEF_STACK respectively.
+  auto_vec<unsigned int> old_first_def_stack_limit;
+  auto_vec<unsigned int> old_prev_def_stack_limit;
+
+  // A list of artificial definitions that belong to the current EBB's
+  // phi insn and that stand in for normal phi nodes.  Such definitions
+  // only exist in philess mode.
+  auto_vec<access_info *> philess_defs;
 
   // The block that dominates the exit block, or null if the exit block
   // is unreachable.

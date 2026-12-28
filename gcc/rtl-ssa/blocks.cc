@@ -44,7 +44,7 @@ function_info::build_info::build_info (unsigned int num_regs,
   : current_bb (nullptr),
     current_ebb (nullptr),
     last_access (num_regs + 1),
-    ebb_live_in_for_debug (nullptr),
+    ebb_live_in (nullptr),
     potential_phi_regs (num_regs),
     bb_phis (num_bb_indices),
     bb_mem_live_out (num_bb_indices),
@@ -128,7 +128,7 @@ function_info::bb_walker::after_dom_children (basic_block bb)
       before_dom_children (EXIT_BLOCK_PTR_FOR_FN (m_function->m_fn));
       after_dom_children (EXIT_BLOCK_PTR_FOR_FN (m_function->m_fn));
     }
-  m_function->end_block (m_bi, m_function->bb (bb));
+  m_function->end_block (m_bi);
 }
 
 // See the comment above the declaration.
@@ -279,6 +279,15 @@ ebb_info::print_full (pretty_printer *pp) const
 	  pp_string (pp, "no phi nodes");
 	  pp_indentation (pp) -= 2;
 	}
+      if (phi_insn->num_defs () > 0)
+	{
+	  pp_newline (pp);
+	  pp_newline_and_indent (pp, 2);
+	  pp_string (pp, "defines:");
+	  pp_newline_and_indent (pp, 2);
+	  pp_accesses (pp, phi_insn->defs (), PP_ACCESS_SETTER);
+	  pp_indentation (pp) -= 4;
+	}
     }
   else
     pp_string (pp, "no phi insn");
@@ -301,9 +310,10 @@ ebb_info::print_full (pretty_printer *pp) const
     }
 }
 
-// Add a dummy use to mark that DEF is live out of BB's EBB at the end of BB.
+// Add a use to mark that DEF is live out of BB's EBB at the end of BB.
+// Mark it as a dummy live-out use if IS_DUMMY is true.
 void
-function_info::add_live_out_use (bb_info *bb, set_info *def)
+function_info::add_live_out_use (bb_info *bb, set_info *def, bool is_dummy)
 {
   // There is nothing to do if DEF is an artificial definition at the end
   // of BB.  In that case the definitino is rooted at the end of the block
@@ -323,7 +333,8 @@ function_info::add_live_out_use (bb_info *bb, set_info *def)
   // expensive to update if it was represented using the usual insn_info
   // access arrays.
   auto *use = allocate<use_info> (bb->end_insn (), def->resource (), def);
-  use->set_is_live_out_use (true);
+  if (is_dummy)
+    use->set_is_live_out_use (true);
   add_use (use);
 }
 
@@ -515,6 +526,22 @@ function_info::create_phi (ebb_info *ebb, resource_info resource,
   return phi;
 }
 
+// Called in philess mode while building SSA form using BI.  Schedule a
+// definition of register REGNO at the start of the current EBB, in place of
+// the usual phi node.
+set_info *
+function_info::create_philess_reg_def (build_info &bi, unsigned int regno)
+{
+  ebb_info *ebb = bi.current_ebb;
+  resource_info resource { BLKmode, regno };
+  set_info *def = allocate<set_info> (ebb->phi_insn (), resource);
+  append_def (def);
+  bi.record_reg_def (def);
+  bi.philess_defs.safe_push (def);
+  bitmap_set_bit (bi.ebb_def_regs, regno);
+  return def;
+}
+
 // Called while building an extended basic block's SSA form using BI.
 // Create and return a degenerate phi whose single input is VALUE.
 phi_info *
@@ -605,12 +632,11 @@ function_info::append_bb (bb_info *bb)
   m_last_bb = bb;
 }
 
-// Calculate BI.potential_phi_regs and BI.potential_phi_regs_for_debug.
+// Calculate BI.potential_phi_regs and BI.potential_phi_regs_bitmap.
 void
 function_info::calculate_potential_phi_regs (build_info &bi)
 {
   auto *lr_info = DF_LR_BB_INFO (ENTRY_BLOCK_PTR_FOR_FN (m_fn));
-  bool is_debug = MAY_HAVE_DEBUG_INSNS;
   for (unsigned int regno = 0; regno < m_num_regs; ++regno)
     if (regno >= DF_REG_SIZE (DF)
 	// Exclude registers that have a single definition that dominates
@@ -622,8 +648,7 @@ function_info::calculate_potential_phi_regs (build_info &bi)
 	    && bitmap_bit_p (&lr_info->out, regno)))
       {
 	bitmap_set_bit (bi.potential_phi_regs, regno);
-	if (is_debug)
-	  bitmap_set_bit (bi.potential_phi_regs_for_debug, regno);
+	bitmap_set_bit (bi.potential_phi_regs_bitmap, regno);
       }
 }
 
@@ -788,25 +813,25 @@ function_info::add_entry_block_defs (build_info &bi)
   finish_insn_accesses (insn);
 }
 
-// Lazily calculate the value of BI.ebb_live_in_for_debug for BI.current_ebb.
+// Lazily calculate the value of BI.ebb_live_in for BI.current_ebb.
 void
-function_info::calculate_ebb_live_in_for_debug (build_info &bi)
+function_info::calculate_ebb_live_in (build_info &bi)
 {
-  gcc_checking_assert (bitmap_empty_p (bi.tmp_ebb_live_in_for_debug));
-  bi.ebb_live_in_for_debug = bi.tmp_ebb_live_in_for_debug;
-  bitmap_and (bi.ebb_live_in_for_debug, bi.potential_phi_regs_for_debug,
+  gcc_checking_assert (bitmap_empty_p (bi.tmp_ebb_live_in));
+  bi.ebb_live_in = bi.tmp_ebb_live_in;
+  bitmap_and (bi.ebb_live_in, bi.potential_phi_regs_bitmap,
 	      DF_LR_IN (bi.current_ebb->first_bb ()->cfg_bb ()));
-  bitmap_tree_view (bi.ebb_live_in_for_debug);
+  bitmap_tree_view (bi.ebb_live_in);
 }
 
-// Called while building SSA form using BI.  Create phi nodes for the
+// Called while building SSA form using BI.  Create register phi nodes for the
 // current EBB.
 void
-function_info::add_phi_nodes (build_info &bi)
+function_info::add_reg_phi_nodes (build_info &bi)
 {
   ebb_info *ebb = bi.current_ebb;
   bb_info *bb = ebb->first_bb ();
-  basic_block cfg_bb = ebb->first_bb ()->cfg_bb ();
+  basic_block cfg_bb = bb->cfg_bb ();
 
   // Create the register phis for this EBB.
   bb_phi_info &phis = bi.bb_phis[cfg_bb->index];
@@ -827,31 +852,83 @@ function_info::add_phi_nodes (build_info &bi)
 				  inputs, num_preds);
       bi.record_reg_def (phi);
     }
+}
+
+// Called while building SSA form using BI.  Create any extra live-in register
+// definitions that are needed for the contents of the current EBB, beyond the
+// normal phi nodes.  Set up ebb_def_regs.
+void
+function_info::add_extra_live_in_defs (build_info &bi)
+{
+  ebb_info *ebb = bi.current_ebb;
+  bb_info *bb = ebb->first_bb ();
+  basic_block cfg_bb = bb->cfg_bb ();
+  bb_phi_info &phis = bi.bb_phis[cfg_bb->index];
 
   bitmap_copy (bi.ebb_def_regs, &phis.regs);
 
-  if (bb->next_bb ())
+  auto_bitmap extra_regs;
+  auto_bitmap live_out_def_regs;
+  for (auto *bb2 : ebb->bbs ())
     {
+      auto bb2_lr_info = DF_LR_BB_INFO (bb2->cfg_bb ());
+
       // If a live input is redefined by later blocks in the same EBB, we need
       // to add live-out uses to prevent the later definition from being moved
       // into earlier blocks.  Create degenerate phis that can be used for
       // that purpose, if phis are not naturally needed.
-      auto_bitmap extra_regs;
-      for (auto *bb2 : ebb->bbs ())
-	if (bb2 != bb)
-	  bitmap_ior_into (extra_regs, &DF_LR_BB_INFO (bb2->cfg_bb ())->def);
-      bitmap_and_compl_into (extra_regs, &phis.regs);
-      EXECUTE_IF_AND_IN_BITMAP (extra_regs, DF_LR_IN (cfg_bb), 0, regno, in_bi)
-	if (set_info *value = bi.current_reg_value (regno))
-	  {
-	    create_degenerate_phi (bi, value);
-	    // Record that live-out uses are needed for this phi.
-	    bitmap_set_bit (bi.ebb_def_regs, regno);
-	  }
+      if (bb2 != bb)
+	IOR_REG_SET (live_out_def_regs, &bb2_lr_info->def);
+
+      // Only uses that are exposed to the phi insn really count here; a use
+      // that follows a definition in an earlier block should be ignored.
+      // We cope with that by ANDing with the live-in set below (which also
+      // excludes undefined uses).  If a register is live-in and defined in
+      // the first block, there must be a preceding use.  If the register is
+      // live-in and defined in a subsequent block, the code above will add it
+      // to the set anyway.
+      IOR_REG_SET (extra_regs, &bb2_lr_info->use);
     }
+
+  // Anticipate the way that add_artificial_accesses handles global registers;
+  // see there for details.
+  if (EDGE_COUNT (ebb->last_bb ()->cfg_bb ()->succs) == 0)
+    IOR_REG_SET_HRS (extra_regs, global_reg_set);
+
+  bitmap_ior_into (extra_regs, live_out_def_regs);
+  bitmap_and_compl_into (extra_regs, &phis.regs);
+  bitmap_and_into (extra_regs, bi.potential_phi_regs_bitmap);
+
+  unsigned int regno;
+  bitmap_iterator in_bi;
+  EXECUTE_IF_AND_IN_BITMAP (extra_regs, DF_LR_IN (cfg_bb), 0, regno, in_bi)
+    {
+      if (m_philess_mode)
+	create_philess_reg_def (bi, regno);
+      else if (set_info *value = bi.current_reg_value (regno))
+	create_degenerate_phi (bi, value);
+      else
+	continue;
+
+      if (bitmap_bit_p (live_out_def_regs, regno))
+	// Record that live-out uses are needed for this definition.
+	bitmap_set_bit (bi.ebb_def_regs, regno);
+    }
+}
+
+// Called while building SSA form using BI.  Create a memory phi node for the
+// current EBB.
+void
+function_info::add_mem_phi_node (build_info &bi)
+{
+  ebb_info *ebb = bi.current_ebb;
+  bb_info *bb = ebb->first_bb ();
+  basic_block cfg_bb = bb->cfg_bb ();
 
   // Collect the live-in memory definitions and record whether they're
   // all the same.
+  bb_phi_info &phis = bi.bb_phis[cfg_bb->index];
+  unsigned int num_preds = phis.num_preds;
   m_temp_defs.reserve (num_preds);
   set_info *mem_value = nullptr;
   bool mem_phi_is_degenerate = true;
@@ -890,6 +967,19 @@ function_info::add_phi_nodes (build_info &bi)
     }
   bi.record_mem_def (mem_value);
   m_temp_defs.truncate (0);
+}
+
+// Called in philess mode while building SSA form using BI.  Schedule a
+// definition of memory at the start of the current EBB, in place of the
+// usual phi node.
+void
+function_info::add_philess_mem_def (build_info &bi)
+{
+  ebb_info *ebb = bi.current_ebb;
+  set_info *def = allocate<set_info> (ebb->phi_insn (), memory);
+  append_def (def);
+  bi.record_mem_def (def);
+  bi.philess_defs.safe_push (def);
 }
 
 // Called while building SSA form using BI.
@@ -1004,13 +1094,11 @@ function_info::add_block_contents (build_info &bi)
 }
 
 // Called while building SSA form using BI.  Record live-out register values
-// in the phi inputs of successor blocks and create live-out uses where
-// appropriate.  Record the live-out memory value in BI.bb_mem_live_out.
+// in the phi inputs of successor blocks.
 void
-function_info::record_block_live_out (build_info &bi)
+function_info::propagate_successor_phi_inputs (build_info &bi)
 {
   bb_info *bb = bi.current_bb;
-  ebb_info *ebb = bi.current_ebb;
   basic_block cfg_bb = bb->cfg_bb ();
 
   // Record the live-out register values in the phi inputs of
@@ -1034,6 +1122,21 @@ function_info::record_block_live_out (build_info &bi)
 	  input_i += 1;
 	}
     }
+}
+
+// Called while building SSA form using BI.  Record live-out register values
+// in the phi inputs of successor blocks and create live-out uses where
+// appropriate.  Record the live-out memory value in BI.bb_mem_live_out.
+void
+function_info::record_block_live_out (build_info &bi)
+{
+  bb_info *bb = bi.current_bb;
+  ebb_info *ebb = bi.current_ebb;
+  basic_block cfg_bb = bb->cfg_bb ();
+
+  // propagate_successor_phi_inputs is a nop for philess mode.
+  if (!m_philess_mode)
+    propagate_successor_phi_inputs (bi);
 
   // Add the set of registers that were defined in this BB to the set
   // of potentially-live registers defined in the EBB.
@@ -1049,7 +1152,18 @@ function_info::record_block_live_out (build_info &bi)
 	{
 	  set_info *value = bi.current_reg_value (regno);
 	  if (value && value->ebb () == ebb)
-	    add_live_out_use (bb, value);
+	    {
+	      // We can treat live-out uses as dummy uses if the real
+	      // users of the live-out value are also added to DEF's list.
+	      // But that does not happen for multiply-defined registers
+	      // in philess mode; instead, definitions and uses are local
+	      // to an EBB and live-out uses act as a surrogate for uses
+	      // in other EBBs.
+	      bool is_dummy = (!m_philess_mode
+			       || !bitmap_bit_p (bi.potential_phi_regs,
+						 regno));
+	      add_live_out_use (bb, value, is_dummy);
+	    }
 	}
     };
 
@@ -1057,14 +1171,18 @@ function_info::record_block_live_out (build_info &bi)
     // All live-out registers might need live-out uses.
     record_live_out_regs (DF_LR_OUT (cfg_bb));
   else
-    // Registers might need live-out uses if they are live on entry
-    // to a successor block in a different EBB.
-    FOR_EACH_EDGE (e, ei, cfg_bb->succs)
-      {
-	bb_info *dest_bb = this->bb (e->dest);
-	if (dest_bb->ebb () != ebb || dest_bb == ebb->first_bb ())
-	  record_live_out_regs (DF_LR_IN (e->dest));
-      }
+    {
+      // Registers might need live-out uses if they are live on entry
+      // to a successor block in a different EBB.
+      edge e;
+      edge_iterator ei;
+      FOR_EACH_EDGE (e, ei, cfg_bb->succs)
+	{
+	  bb_info *dest_bb = this->bb (e->dest);
+	  if (dest_bb->ebb () != ebb || dest_bb == ebb->first_bb ())
+	    record_live_out_regs (DF_LR_IN (e->dest));
+	}
+    }
 
   // Record the live-out memory value.
   set_info *mem_value = bi.current_mem_value ();
@@ -1091,8 +1209,9 @@ function_info::start_block (build_info &bi, bb_info *bb)
   else
     gcc_assert (bi.current_ebb == ebb);
 
-  // Record the start of this block's definitions in the definitions stack.
-  bi.old_def_stack_limit.safe_push (bi.def_stack.length ());
+  // Record the start of this block's definitions in the definition stacks.
+  bi.old_first_def_stack_limit.safe_push (bi.first_def_stack.length ());
+  bi.old_prev_def_stack_limit.safe_push (bi.prev_def_stack.length ());
 
   // If the block starts an EBB, create the phi insn.  This insn should exist
   // for all EBBs, even if they don't (yet) need phis.
@@ -1119,7 +1238,19 @@ function_info::start_block (build_info &bi, bb_info *bb)
 
   // If the block starts an EBB, create the phi nodes.
   if (bb == ebb->first_bb ())
-    add_phi_nodes (bi);
+    {
+      if (m_philess_mode)
+	{
+	  add_extra_live_in_defs (bi);
+	  add_philess_mem_def (bi);
+	}
+      else
+	{
+	  add_reg_phi_nodes (bi);
+	  add_extra_live_in_defs (bi);
+	  add_mem_phi_node (bi);
+	}
+    }
 
   // Process the contents of the block.
   add_artificial_accesses (bi, DF_REF_AT_TOP);
@@ -1128,34 +1259,47 @@ function_info::start_block (build_info &bi, bb_info *bb)
   add_artificial_accesses (bi, df_ref_flags ());
   record_block_live_out (bi);
 
-  // If we needed to calculate a live-in set for debug purposes,
-  // reset it to null at the end of the EBB.  Convert the underlying
-  // bitmap to an empty list view, ready for the next calculation.
-  if (bi.ebb_live_in_for_debug && bb == ebb->last_bb ())
+  if (bb == ebb->last_bb ())
     {
-      bitmap_clear (bi.tmp_ebb_live_in_for_debug);
-      bitmap_list_view (bi.tmp_ebb_live_in_for_debug);
-      bi.ebb_live_in_for_debug = nullptr;
+      // Add all the accumulated start-of-EBB definitions to the EBB's
+      // phi insn.
+      if (m_philess_mode)
+	{
+	  auto_vec<access_info *> uses;
+	  set_insn_accesses (ebb->phi_insn (), bi.philess_defs, uses);
+	  bi.philess_defs.truncate (0);
+	}
+
+      // If we needed to calculate a live-in set, reset it to null at the end
+      // of the EBB.  Convert the underlying bitmap to an empty list view,
+      // ready for the next calculation.
+      if (bi.ebb_live_in)
+	{
+	  bitmap_clear (bi.tmp_ebb_live_in);
+	  bitmap_list_view (bi.tmp_ebb_live_in);
+	  bi.ebb_live_in = nullptr;
+	}
     }
 }
 
-// Finish adding BB and the blocks that it dominates to the SSA information.
+// Finish adding the current block and the blocks that it dominates to the SSA
+// information.
 void
-function_info::end_block (build_info &bi, bb_info *bb)
+function_info::end_block (build_info &bi)
 {
   // Restore the register last_access information to the state it was
   // in before we started processing BB.
-  unsigned int old_limit = bi.old_def_stack_limit.pop ();
-  while (bi.def_stack.length () > old_limit)
+  unsigned int old_limit = bi.old_prev_def_stack_limit.pop ();
+  while (bi.prev_def_stack.length () > old_limit)
     {
-      // We pushed a definition in BB if it was the first dominating
-      // definition (and so the previous entry was null).  In other
-      // cases we pushed the previous dominating definition.
-      def_info *def = bi.def_stack.pop ();
-      unsigned int regno = def->regno ();
-      if (def->bb () == bb)
-	def = nullptr;
-      bi.last_access[regno + 1] = def;
+      def_info *def = bi.prev_def_stack.pop ();
+      bi.last_access[def->regno () + 1] = def;
+    }
+  old_limit = bi.old_first_def_stack_limit.pop ();
+  while (bi.first_def_stack.length () > old_limit)
+    {
+      unsigned int regno = bi.first_def_stack.pop ();
+      bi.last_access[regno + 1] = nullptr;
     }
 }
 
@@ -1343,16 +1487,20 @@ function_info::process_all_blocks ()
 
   calculate_potential_phi_regs (bi);
   create_ebbs (bi);
-  place_phis (bi);
+  if (!m_philess_mode)
+    place_phis (bi);
   bb_walker (this, bi).walk (ENTRY_BLOCK_PTR_FOR_FN (m_fn));
-  populate_phi_inputs (bi);
+  if (!m_philess_mode)
+    populate_phi_inputs (bi);
 
   if (flag_checking)
     {
       // The definition stack should be empty and all register definitions
       // should be back in their original undefined state.
-      gcc_assert (bi.def_stack.is_empty ()
-		  && bi.old_def_stack_limit.is_empty ());
+      gcc_assert (bi.first_def_stack.is_empty ()
+		  && bi.prev_def_stack.is_empty ()
+		  && bi.old_first_def_stack_limit.is_empty ()
+		  && bi.old_prev_def_stack_limit.is_empty ());
       for (unsigned int regno = 0; regno < m_num_regs; ++regno)
 	gcc_assert (!bi.last_access[regno + 1]);
     }
