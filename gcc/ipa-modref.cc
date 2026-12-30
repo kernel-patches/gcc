@@ -1987,7 +1987,9 @@ struct modref_ptr_adjust_data
 };
 
 /* Callback for ipa_walk_ptr_adjustments verifying that EXPR comes from NULL
-   or a load directly from *DATA->store_ptr.  */
+   or a load directly from *DATA->store_ptr.  ipa_walk_ptr_adjustments ensures
+   that integer_zerop leaves are only forwarded here when no offset adjustment
+   has been crossed on the path.  */
 
 static bool
 modref_ptr_adjust_leaf_cb (gimple *stmt, tree expr, vec<tree> &,
@@ -4438,7 +4440,12 @@ compute_parm_map (cgraph_edge *callee_edge, vec<modref_parm_map> *parm_map)
 		  continue;
 		}
 	    }
-	  if (jf && jf->type == IPA_JF_PASS_THROUGH)
+	  /* Unknown-offset pass-through jump functions may have skipped NULL
+	     (e.g., from maybe_null builtins such as strchr when the caller has
+	     -fdelete-null-pointer-checks), so a callee or transitive callee
+	     with -fno-delete-null-pointer-checks can still access address 0.  */
+	  if (jf && jf->type == IPA_JF_PASS_THROUGH
+	      && !ipa_jf_pass_through_unknown_offset_p (jf))
 	    {
 	      (*parm_map)[i].parm_index
 		= ipa_get_jf_pass_through_formal_id (jf);
