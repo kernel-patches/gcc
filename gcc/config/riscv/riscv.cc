@@ -8111,103 +8111,38 @@ riscv_v_abi (riscv_cc abi)
   return v_abi;
 }
 
-static bool
-riscv_vector_int_type_p (const_tree type)
-{
-  machine_mode mode = TYPE_MODE (type);
-
-  if (VECTOR_MODE_P (mode))
-    return INTEGRAL_MODE_P (GET_MODE_INNER (mode));
-
-  const char *name = IDENTIFIER_POINTER (DECL_NAME (TYPE_NAME (type)));
-  return strstr (name, "int") != NULL || strstr (name, "uint") != NULL;
-}
-
 bool
 riscv_vector_float_type_p (const_tree type)
 {
-  if (!riscv_vector_type_p (type))
-    return false;
-
-  machine_mode mode = TYPE_MODE (type);
-
-  if (VECTOR_MODE_P (mode))
-    return FLOAT_MODE_P (GET_MODE_INNER (mode));
-
-  const char *name = IDENTIFIER_POINTER (DECL_NAME (TYPE_NAME (type)));
-  return strstr (name, "vfloat") != NULL;
+  return (riscv_vector_type_p (type)
+	  && FLOAT_MODE_P (GET_MODE_INNER (TYPE_MODE_RAW (type))));
 }
 
+/* Return the minimum VLEN needed for one element of MODE.  For tuples
+   use the element width and LMUL of a single field.  */
 static int
-riscv_vector_element_bitsize (const_tree type)
+riscv_vector_required_min_vlen (machine_mode mode)
 {
-  machine_mode mode = TYPE_MODE (type);
+  if (GET_MODE_CLASS (mode) == MODE_VECTOR_BOOL)
+    return get_ratio (mode);
 
-  if (VECTOR_MODE_P (mode))
-    return GET_MODE_BITSIZE (GET_MODE_INNER (mode));
-
-  const char *name = IDENTIFIER_POINTER (DECL_NAME (TYPE_NAME (type)));
-
-  if (strstr (name, "bool") != NULL)
-    return 1;
-  else if (strstr (name, "int8") != NULL || strstr (name, "float8") != NULL)
-    return 8;
-  else if (strstr (name, "int16") != NULL || strstr (name, "float16") != NULL)
-    return 16;
-  else if (strstr (name, "int32") != NULL || strstr (name, "float32") != NULL)
-    return 32;
-  else if (strstr (name, "int64") != NULL || strstr (name, "float64") != NULL)
-    return 64;
-
-  gcc_unreachable ();
-}
-
-static int
-riscv_vector_required_min_vlen (const_tree type)
-{
-  machine_mode mode = TYPE_MODE (type);
-
-  if (riscv_vector_mode_p (mode))
-    return TARGET_MIN_VLEN;
-
-  int element_bitsize = riscv_vector_element_bitsize (type);
-  const char *name = IDENTIFIER_POINTER (DECL_NAME (TYPE_NAME (type)));
-
-  if (strstr (name, "bool64") != NULL)
-    return element_bitsize * 64;
-  else if (strstr (name, "bool32") != NULL)
-    return element_bitsize * 32;
-  else if (strstr (name, "bool16") != NULL)
-    return element_bitsize * 16;
-  else if (strstr (name, "bool8") != NULL)
-    return element_bitsize * 8;
-  else if (strstr (name, "bool4") != NULL)
-    return element_bitsize * 4;
-  else if (strstr (name, "bool2") != NULL)
-    return element_bitsize * 2;
-
-  if (strstr (name, "mf8") != NULL)
-    return element_bitsize * 8;
-  else if (strstr (name, "mf4") != NULL)
-    return element_bitsize * 4;
-  else if (strstr (name, "mf2") != NULL)
-    return element_bitsize * 2;
-
-  return element_bitsize;
+  unsigned int sew = GET_MODE_BITSIZE (GET_MODE_INNER (mode));
+  return calculate_ratio (sew, get_vlmul (mode));
 }
 
 static bool
 riscv_vector_fractional_lmul_p (const_tree type)
 {
-  machine_mode mode = TYPE_MODE (type);
-  if (VECTOR_MODE_P (mode))
-    {
-      enum vlmul_type vlmul = get_vlmul (mode);
-      if (vlmul == LMUL_F2 || vlmul == LMUL_F4 || vlmul == LMUL_F8)
-       return true;
-    }
+  /* TYPE_MODE can lose the vector mode for unsupported data types.  */
+  machine_mode mode = TYPE_MODE_RAW (type);
 
-  return false;
+  /* A mask can be shared by several SEW and LMUL combinations.  For
+     example, vbool16_t is a valid mask for e32,m2 on XTheadVector.  */
+  if (GET_MODE_CLASS (mode) == MODE_VECTOR_BOOL)
+    return false;
+
+  enum vlmul_type vlmul = get_vlmul (mode);
+  return vlmul == LMUL_F2 || vlmul == LMUL_F4 || vlmul == LMUL_F8;
 }
 
 static void
@@ -8222,11 +8157,13 @@ riscv_validate_vector_type (const_tree type, const char *hint)
       return;
     }
 
-  int element_bitsize = riscv_vector_element_bitsize (type);
-  bool int_type_p = riscv_vector_int_type_p (type);
+  /* TYPE_MODE can fall back to a scalar mode or BLKmode when the
+     current target lacks support for the declared vector type.  */
+  machine_mode mode = TYPE_MODE_RAW (type);
+  scalar_mode inner = GET_MODE_INNER (mode);
 
-  if (int_type_p && element_bitsize == 64
-    && !TARGET_VECTOR_ELEN_64_P (riscv_vector_elen_flags))
+  if (inner == DImode
+      && !TARGET_VECTOR_ELEN_64_P (riscv_vector_elen_flags))
     {
       error_at (input_location,
 		"%s %qT requires the zve64x, zve64f, zve64d or v ISA extension",
@@ -8234,22 +8171,25 @@ riscv_validate_vector_type (const_tree type, const char *hint)
       return;
     }
 
-  bool float_type_p = riscv_vector_float_type_p (type);
-
-  if (float_type_p && element_bitsize == 16
-      && (!TARGET_VECTOR_ELEN_FP_16_P (riscv_vector_elen_flags)
-	  && !TARGET_VECTOR_ELEN_BF_16_P (riscv_vector_elen_flags)))
+  if (inner == HFmode
+      && !TARGET_VECTOR_ELEN_FP_16_P (riscv_vector_elen_flags))
     {
-      const char *name = IDENTIFIER_POINTER (DECL_NAME (TYPE_NAME (type)));
-      if (strstr (name, "vfloat"))
-	error_at (input_location,
-		  "%s %qT requires the zvfhmin or zvfh ISA extension",
-		  hint, type);
+      error_at (input_location,
+		"%s %qT requires the zvfhmin or zvfh ISA extension",
+		hint, type);
       return;
     }
 
-  if (float_type_p && element_bitsize == 32
-    && !TARGET_VECTOR_ELEN_FP_32_P (riscv_vector_elen_flags))
+  if (inner == BFmode
+      && !TARGET_VECTOR_ELEN_BF_16_P (riscv_vector_elen_flags))
+    {
+      error_at (input_location, "%s %qT requires vector bfloat16 support",
+		hint, type);
+      return;
+    }
+
+  if (inner == SFmode
+      && !TARGET_VECTOR_ELEN_FP_32_P (riscv_vector_elen_flags))
     {
       error_at (input_location,
 		"%s %qT requires the zve32f, zve64f, zve64d or v ISA extension",
@@ -8257,15 +8197,15 @@ riscv_validate_vector_type (const_tree type, const char *hint)
       return;
     }
 
-  if (float_type_p && element_bitsize == 64
-    && !TARGET_VECTOR_ELEN_FP_64_P (riscv_vector_elen_flags))
+  if (inner == DFmode
+      && !TARGET_VECTOR_ELEN_FP_64_P (riscv_vector_elen_flags))
     {
       error_at (input_location,
 		"%s %qT requires the zve64d or v ISA extension", hint, type);
       return;
     }
 
-  int required_min_vlen = riscv_vector_required_min_vlen (type);
+  int required_min_vlen = riscv_vector_required_min_vlen (mode);
 
   if (TARGET_MIN_VLEN < required_min_vlen)
     {
@@ -8273,6 +8213,15 @@ riscv_validate_vector_type (const_tree type, const char *hint)
 	input_location,
 	"%s %qT requires the minimal vector length %qd but %qd is given",
 	hint, type, required_min_vlen, TARGET_MIN_VLEN);
+      return;
+    }
+
+  /* For fractional LMUL, SEW / LMUL must also fit in ELEN.  A Zvl
+     extension can raise the minimum VLEN without increasing ELEN.  */
+  if (required_min_vlen == 64 && !TARGET_VECTOR_ELEN_64)
+    {
+      error_at (input_location, "%s %qT requires an ELEN of at least 64 bits",
+		hint, type);
       return;
     }
 
@@ -8309,19 +8258,23 @@ riscv_return_value_is_vector_type_p (const_tree fntype, bool check_only)
 static bool
 riscv_arguments_is_vector_type_p (const_tree fntype, bool check_only)
 {
+  bool has_vector_arg = false;
+
   for (tree chain = TYPE_ARG_TYPES (fntype); chain && chain != void_list_node;
        chain = TREE_CHAIN (chain))
     {
       tree arg_type = TREE_VALUE (chain);
       if (riscv_vector_type_p (arg_type))
 	{
-	  if (!check_only)
-	    riscv_validate_vector_type (arg_type, "argument type");
-	  return true;
+	  if (check_only)
+	    return true;
+
+	  riscv_validate_vector_type (arg_type, "argument type");
+	  has_vector_arg = true;
 	}
     }
 
-  return false;
+  return has_vector_arg;
 }
 
 /* Return true if FUNC is a riscv_vector_cc function.

@@ -1364,8 +1364,13 @@ time.  This option is implied by @option{-Wall}.
 Warn when @option{-fdo-concurrent-to-openmp} translates a @code{DO
 CONCURRENT} construct serially, or, with @samp{device}, runs it on the
 host, and say why.  No warning is given for a construct nested in an
-OpenMP or OpenACC construct or in another @code{DO CONCURRENT}
-construct.
+OpenMP or OpenACC construct other than @code{TARGET DATA} or in another
+@code{DO CONCURRENT} construct.  With
+@option{-fdo-concurrent-to-openmp=device}, a construct inside a
+@code{TARGET DATA} construct that maps a variable it references is warned
+about by default, because on the host it uses the host copy of that
+variable, which may differ from the copy on the device;
+@option{-Wno-do-concurrent-to-openmp} disables this warning.
 
 @opindex Wdo-subscript
 @item -Wdo-subscript
@@ -1901,17 +1906,29 @@ does, is translated serially.  The mask of a construct is evaluated at
 the start of each iteration; a construct whose body defines a variable
 that its mask references, or whose mask references a procedure other
 than an intrinsic one, is translated serially.
+A construct whose body references a procedure other than an intrinsic
+one, or may finalize an object, becomes an OpenMP @code{parallel do}
+loop without @code{simd}, because the procedure or final subroutine may
+encounter OpenMP constructs, which an OpenMP @code{simd} region doesn't
+allow.
 
 @item @samp{device}
 Translate @code{DO CONCURRENT} constructs into OpenMP @code{target teams
 distribute parallel do simd} loops that run on the default device, or on
-the host when no device is available, see @option{-foffload}.  Variables
+the host when no device is available, see @option{-foffload}.  When a
+construct has several concurrent-controls, and those after the first have
+at least 128 iterations together, @code{target teams distribute parallel
+do} applies to them, and the first control becomes a vectorizable loop
+inside, unless the construct reduces an array.  Variables
 are mapped implicitly as OpenMP prescribes, apart from scalars that the
 body defines in place, such as @code{SHARED} variables, which are mapped
 @code{tofrom}, and variables that the body does not define, which are
 mapped @code{to} rather than @code{tofrom}.  Enclosing constructs in an
 @code{!$omp target data} region keeps their arrays on the device between
-them.  A construct with fewer than 32 iterations runs on the host, in
+them.  A construct in such a region that is not offloaded uses the host
+copies of the arrays, so @code{!$omp target update} directives have to
+update them before the construct and the device copies after it.  A
+construct with fewer than 32 iterations runs on the host, in
 the encountering thread, unless a variable that it references is present
 on the device, as in such a region, or it references a procedure other
 than an intrinsic one.  A construct in a procedure that may itself run
@@ -1928,8 +1945,13 @@ polymorphic variable, a variable of derived type with allocatable or
 pointer components, a @code{declare target} variable other than a
 @code{link} one, or @code{REAL} or @code{COMPLEX} data of kind 10 or 16,
 to one that reduces an @code{INTEGER} or @code{UNSIGNED} scalar of kind
-1 or 2 with @code{+}, @code{IAND}, @code{IOR} or @code{IEOR}, and to one
-in which only some iterations define a variable of unspecified locality.
+1 or 2 with @code{+}, @code{IAND}, @code{IOR} or @code{IEOR}, to one
+whose body may finalize an object, and to one in which only some
+iterations define a variable of unspecified locality.
+A construct whose body references a procedure other than an intrinsic
+one becomes an OpenMP @code{target teams distribute parallel do} loop
+without @code{simd}, because the procedure may encounter OpenMP
+constructs, which an OpenMP @code{simd} region doesn't allow.
 @end table
 
 The standard permits the iterations of a @code{DO CONCURRENT} construct
