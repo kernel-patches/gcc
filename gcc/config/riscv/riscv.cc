@@ -1,5 +1,5 @@
 /* Subroutines used for code generation for RISC-V.
-   Copyright (C) 2011-2026 Free Software Foundation, Inc.
+   Copyright (C) 2011-2027 Free Software Foundation, Inc.
    Contributed by Andrew Waterman (andrew@sifive.com).
    Based on MIPS target for GNU compiler.
 
@@ -847,6 +847,11 @@ static constexpr struct riscv_tune_param tt_ascalon_d8_tune_info = {
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
   riscv_tune::vec_costs (&generic_vector_cost),
+  riscv_tune::int_reassoc_width (4),
+  riscv_tune::fp_reassoc_width (4),
+  riscv_tune::vec_reassoc_width (2),
+  riscv_tune::scalar_units (6),
+  riscv_tune::vector_units (2),
 };
 
 /* Costs to use when optimizing for size.  */
